@@ -53,14 +53,20 @@ The second implementation part of the slice (#5670), with #6002 and #6005. It fo
 - **What ends a renewal held that way**: the existing deadline of `clearing`, and no new rule. On the first try the generation goes back to
   `active` with the usual hold-off, and no call was made. On the second, where the first answer was lost, it becomes `degraded` as any lost
   answer does, and the Overlord's gets its one operator item. A session that is still full is then asked for again after the hold-off and
-  held again. That repeats, each time with an end and without a call, for as long as the registry names the other conversation.
+  held again. That repeats, each time with an end and without a call, for as long as the registry names the other conversation: about every
+  12 minutes in the tests, with only the log saying so. Telling someone is a follow-up before live renewal.
+- **A gap is left between that comparison and the restart**, and it must be closed before any live renewal, in a PR of its own. ccd's
+  restart verb takes no expected conversation and no lock, and the registry can be given another name after the server read it. The
+  registry also follows the running process by a later look (`ccd/ccd#_sync_uuid`), so right after a `/clear` it can still name the old
+  conversation. The verb has to compare with the live process as well, right before it ends anything.
 - **Starts that cannot be read**, or the lane's place in them: no call, no failure, and the claim is taken back, so the try is not used
   up. The renewal's deadline still ends the wait.
 - **`releaseRenewCall` is a new writer of `continuity_renew_calls`**, in the store file that owns the table. It deletes one claimed row,
   only while that row has no answer, and only when the call was held before it was made for one of the reasons above. The two writers
   that were there add a claim or give it an answer. Any answer uses the try up, and a claim left without one reads as a lost answer at
-  the deadline, so neither could leave the try to be made. The writers census names it in the entry of that table, which already had its
-  two other functions. No table gained a second owner.
+  the deadline, so neither could leave the try to be made. Claiming only after the call is judged would need no deletion, but the claim
+  must stand while the call waits for its turn: a switch-off in that wait goes by it and leaves the Overlord's check owed. The writers
+  census, a list that otherwise only shrinks, says so at the entry of that table. No table gained a second owner.
 
 ### The whole box, right before every Enter (#6005, every sender)
 
@@ -92,6 +98,8 @@ The second implementation part of the slice (#5670), with #6002 and #6005. It fo
   row could read as cleared, and the keys went on over what stood below. Every reader on this path asks for the rule now: the clear, the
   first look of the give-back, the pop, the clear of our own stranded text, `replace`, the attachment clean-up, the look after a refused
   first line, and the check that the draft came back. Then no further key is pressed, the box and the stash both stay, and the log says so.
+- **The first look of every send asks for the rule too.** Without it: `box-unreadable`, and no key at all, no typing and no Ctrl-S. Before, a
+  box that looked empty was typed into, and a person's text below the last row in view was changed.
 - **The spaces at the start of a row are text.** A row whose indent changed is not ours, before the first Ctrl-U and between two. The
   clear and the check before an Enter read the rows through the same function (`send.ts#drawnBox`).
 - **`replace` and the clear of our own stranded text changed with it.** Both use that clear. It stops at the first look where the box is
@@ -132,8 +140,6 @@ The second implementation part of the slice (#5670), with #6002 and #6005. It fo
   in the box for the person to see.
 - After a restart of the server, "Send it" for left-over text of several rows, or for a paste chip, answers `box-mismatch`. One plain row
   is still sent.
-- **The first look of a send** still types into a box that reads empty without its closing rule. What is typed gets no Enter until a look
-  shows the whole box. A draft in such a box is still saved with Ctrl-S, which loses nothing.
 - **The closing rule.** Counted in `server/test/fixtures/panes/`, its `box/` and `busy/` included, and in
   `pwa/test/fixtures/drawer/recorded/2.1.299/`: every capture that shows the input box shows a rule under it. Those that name a build are
   from 2.1.291, 2.1.299, 2.1.300, 2.1.303 and 2.1.332. The question screens of 2.1.280, 2.1.296 and 2.1.302 show no input box, so they
@@ -173,7 +179,7 @@ recorded, not how many cases would fail.
 | Clean-up limits | 3 s for our own text; no limit for it; no limit for other text; no limit on the presses; one press a row, for a saved draft and for an attachment; a hidden row counts in a box that shows all its rows; one that did not finish goes on to the stash key | `send-cleanup-keys`, `send` |
 | Another conversation's start | no guard in the call; an unread place in the starts goes; a lost first start goes; a judged start still counts; an older start counts; a compaction counts; a resume of the same one counts; the try is used up | `continuity-renewal-start-receipt` |
 | The registry's conversation | not asked; not wired; its answer not counted; another conversation goes; no row goes; an unreadable row goes; a read that throws; an unread own start goes; compared with the newest start; unread settles the claim; read after the other readings | `continuity-renewal-start-receipt` |
-| A box without its closing rule | read as what it shows, or as empty or cleared: a clear's first look, its later looks, the give-back's first look, the empty box, the look after a refused line, the look before the first Enter, the attachment clean-up; the draft counted as restored | `send-cleanup-keys` |
+| A box without its closing rule | read as what it shows, or as empty or cleared: a send's first look, a clear's later looks, the give-back's first look, the empty box, the look after a refused line, the look before the first Enter, the attachment clean-up; the draft counted as restored | `send-cleanup-keys` |
 | A row's indent | not compared by a clear | `send-cleanup-keys` |
 | Order of the last checks | eight swaps: of neighbours, of "not judged" with the wait's limit, and of the registry with the wait's limit | `continuity-renewal-start-receipt` |
 | The claim | an answered one is taken back too; a take-back that fails counts as waiting | `continuity-renewal-start-receipt` |
@@ -181,11 +187,12 @@ recorded, not how many cases would fail.
 | The question on its way | the doors' record of first prompts drops it; the session host drops it; an answer that throws counts as "go"; a stop after typing, or over an unread target, counts as no failure | `continuity-renewal-line-target` |
 | Change count | a value that is no whole count is read | `continuity-scope-change-marker` |
 
-**Not pinned.** Three more were broken and every case stayed green:
+**Not pinned.** Four more were broken and every case stayed green:
 
 - A text found in the box also waits before its first Enter. It changes only how long a refusal takes.
 - The pause between two presses on our own text, 100 ms in place of 50.
 - The six spare presses of a clear.
+- The clear's own check of its first look: every caller has proven that look already.
 
 The cases for the line's target were written after its code, so these breaks are their proof that they can fail.
 
