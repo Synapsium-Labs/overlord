@@ -822,6 +822,7 @@ async function clearBox(
   const now = d.now ?? Date.now;
   const deadline = now() + opts.budgetMs;
   let rows = rowsShown(opts.from);
+  // Every caller has proven this look down to its closing rule; asked again because a press rests on it.
   if (rows === null) return { state: 'unreadable' };
   let capped = atRowCap(opts.from);
   leftBy(d.queue).delete(id);
@@ -1780,8 +1781,11 @@ export function sendPrompt(
     // there. This is the one keystroke-free refusal that keeps that from being
     // reachable, and it is deliberately the FIRST box reading in the function.
     // See `SendResult`'s `box-unreadable` for the live measurement.
+    // A box whose closing rule is not in view is unreadable too (#6005): a row
+    // below the last one shown is not seen, and a key pressed on what looks
+    // empty, or like one row, goes into it.
     const box = draftOfMeasured(pane);
-    if (box.box === 'absent') return { ok: false, error: 'box-unreadable', pane: plain.slice(-PANE_TAIL) };
+    if (box.box === 'absent' || boxRows(pane) === null) return { ok: false, error: 'box-unreadable', pane: plain.slice(-PANE_TAIL) };
 
     const draft = box.draft;
     // THE BOX HOLDS ANYTHING — not "the marker row is non-blank". A wedge whose

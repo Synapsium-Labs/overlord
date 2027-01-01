@@ -56,6 +56,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { parseTranscriptLine } from '../src/transcript/parse.js';
 import type { ChatEvent } from '../../shared/api.js';
 import { fakeTime } from './fakeTime.js';
+import { drawnBox } from './drawnBox.js';
 
 // ── assembled credentials ──────────────────────────────────────────────────
 const fill = (n: number, salt: string, alphabet = 'base64url'): string => {
@@ -1691,7 +1692,7 @@ describe('the round-2 review: the drawer, the cost and every write answer (D-599
   };
 
   it('every write route\'s answer reaches its reader masked: a 409 prompt answer whose draft holds a key, and any other write answer', async () => {
-    const app = await writeApp(`❯ export K=${OAT}\n`);
+    const app = await writeApp(drawnBox(`❯ export K=${OAT}\n`));
     app.post('/api/test-echo', async () => ({ ok: false, conflicts: [{ intent: `use ${ORKEY}` }], pane: `$ cat .env\nKEY=${OAT}\n` }));
     try {
       const res = await app.inject({ method: 'POST', url: `/api/sessions/${ID}/prompt`, payload: { text: 'hi' } });
@@ -1951,7 +1952,7 @@ describe('the post-merge audit\'s follow-ups: what the answer hook did not see (
 
   it('"Send it" presses Enter when the box holds the draft the 409 showed masked, and still refuses box-mismatch for any other draft', async () => {
     let entered = 0;
-    app = await appOver(() => (entered > 0 ? '❯ \n' : `❯ export K=${OAT}\n`), SHAPE_ONLY_MASKER, (args) => { if (args.includes('Enter')) entered++; });
+    app = await appOver(() => drawnBox(entered > 0 ? '❯ \n' : `❯ export K=${OAT}\n`), SHAPE_ONLY_MASKER, (args) => { if (args.includes('Enter')) entered++; });
     const other = await app.inject({ method: 'POST', url: `/api/sessions/${ID}/submit`, payload: { expect: `export J=${SECRET_MASK}` } });
     expect(other.statusCode).toBe(409);
     expect(other.json()).toEqual({ ok: false, error: 'box-mismatch' });

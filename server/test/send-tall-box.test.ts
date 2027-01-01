@@ -118,13 +118,13 @@ describe('wave 185, point 1: the resume presses Enter only on a box read whole a
     expect(keys(calls)).toEqual(['Enter']);
   });
 
-  it('our whole nudge on the marker row with nothing under it, no closing rule, is not resumed: no Enter', async () => {
+  it('our whole nudge on the marker row with nothing under it, no closing rule, is not resumed: no key at all', async () => {
     // The pane's only defect is the missing closing rule: the rows from the marker row down are our text and nothing
     // else, so this pins the closing-rule half of the whole-box read in this file (mutant Ma in the note).
     const { tmux, calls } = fakeTmux([`\x1b[39m❯ ${NUDGE}\n`]);
     const res = await sendPrompt({ tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', NUDGE, LANE);
-    expect(keys(calls)).not.toContain('Enter');
-    expect(res).toMatchObject({ ok: false, error: 'stash-failed' });
+    expect(keys(calls)).toEqual([]);
+    expect(res).toMatchObject({ ok: false, error: 'box-unreadable' });
   });
 });
 

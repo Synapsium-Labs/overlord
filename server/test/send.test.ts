@@ -1009,9 +1009,6 @@ describe('sendPrompt resumeIfOwn discriminates PER DELIVERY, not just per marker
    *  M-Enter loop has typed a multi-line envelope: marker `❯ ` on line one,
    *  every further line indented two spaces with no marker — the same
    *  convention `submit-route.test.ts`'s blank-first-row fixture uses. */
-  const boxOf = (envelope: string): string =>
-    envelope.split('\n').map((l, i) => (i === 0 ? `❯ ${l}` : `  ${l}`)).join('\n') + '\n';
-
   it('both envelopes share the identical marker row — the precondition this bug needs', () => {
     // Sanity-checks the premise itself: if this ever stops being true (a
     // future renderEnvelope change puts something delivery-specific on line
@@ -1036,7 +1033,7 @@ describe('sendPrompt resumeIfOwn discriminates PER DELIVERY, not just per marker
     // recipient. Pre-fix: `needle` (B's first line) matched A's marker row
     // byte for byte, so `resumeIfOwn` pressed Enter and SUBMITTED A's bytes
     // while the caller believed it was delivering B.
-    const { tmux, calls } = fakeTmux([boxOf(envelopeA)]);
+    const { tmux, calls } = fakeTmux([boxPane(envelopeA.split('\n'))]);
     const res = await sendPrompt({ tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', envelopeB, { resumeIfOwn: true });
     // Refused as a foreign draft — envelope A's own marker row, verbatim —
     // not resumed under envelope B's identity.

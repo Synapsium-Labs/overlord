@@ -399,8 +399,11 @@ describe(TABLES_PIN, () => {
       continuity_probes: [...['answerRound', 'noteSwitchChanged', 'openRound'].map((f) => `server/src/continuity/continuityStore.ts#${f}`),
         'server/src/continuity/owedCheckStore.ts#oweLiveCheckInTx'],
       continuity_reads: ['server/src/continuity/continuityStore.ts#stampContinuityRead'],
-      // The renewal act (Overlord W1a): the generations lane's checkpoint, and its one claim-then-answer record of a renew call,
-      // whose unanswered claim is taken back when the call could not be judged (#5670).
+      // The renewal act (Overlord W1a): the generations lane's checkpoint, and its one claim-then-answer record of a renew call.
+      // #5670 adds `releaseRenewCall`, so this list grew once, on purpose: it takes back an unanswered claim whose call was held before it
+      // was made. An answer would use the try up, and a claim left open reads as a lost answer. Claiming only after the call is judged
+      // would need no such writer, but the claim must stand while the call waits for its turn: a switch-off in that wait goes by it, and
+      // leaves the Overlord's check owed (`continuity-owed-check.test.ts`). From here on the list may only shrink again.
       continuity_checkpoints: ['server/src/continuity/continuityStore.ts#putCheckpoint'],
       continuity_renew_calls: ['answerRenewCall', 'claimRenewCall', 'releaseRenewCall'].map((f) => `server/src/continuity/continuityStore.ts#${f}`),
       continuity_soft_renewals: ['server/src/continuity/continuityStore.ts#recordSoftRenewal'],

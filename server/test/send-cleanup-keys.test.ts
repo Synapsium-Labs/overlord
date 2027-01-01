@@ -240,9 +240,17 @@ describe('a look that ends before the closing rule', () => {
     const t = terminal(); t.fails = { answer: tmux(1) }; cutWhen(t, () => t.lines.length > 0);
     expect(await send(t, TEXT, { beforeTyping: () => 'go' })).toMatchObject({ ok: false, error: 'type-failed', typeStop: { line: 'first', why: 'refused', look: 'unread' } });
   });
-  it.each<[string, Opts, string]>([['a /clear the caller left there', { ownStrandedClear: true }, '/clear'], ["a draft the caller asked to replace", { onDraft: 'replace' }, 'an old draft']])('%s: no key at all', async (_n, opts, box) => {
-    const t = terminal(); t.box = `${box}\ntheirs`; cutWhen(t, () => true);
-    expect(await send(t, TEXT, opts)).toEqual({ ok: false, error: 'box-unreadable' }); expect([t.keys, t.box]).toEqual([[], `${box}\ntheirs`]);
+  // The first look of a send: what stands below it is not known, so the box is not taken as empty and not as a draft either.
+  it.each<[string, Opts, string]>([['a draft below an empty first row, to be saved', { onDraft: 'stash' }, '\nNew human text'], ['the same, refused on any draft', {}, '\nNew human text'], ['the same, to be replaced', { onDraft: 'replace' }, '\nNew human text'],
+    ['a draft whose first row shows, to be saved', { onDraft: 'stash' }, 'first row\nNew human text'], ['our own text with theirs below it, resumed', { resumeIfOwn: true }, `${TEXT}\nNew human text`], ['the same, resumed whole', { resumeIfOwn: 'whole' }, `${TEXT}\nNew human text`],
+    ['a /clear the caller left there, theirs below it', { ownStrandedClear: true }, '/clear\ntheirs'],
+    ['an attachment', { attachments: ['/home/u/.cc-clips/lane-a-project-a/shot.png'] }, '\nNew human text'], ['an empty box', {}, '']])('the first look, %s: unreadable, no key at all, and the box as it was', async (_n, opts, box) => {
+    const t = terminal(); t.box = box; cutWhen(t, () => true, 1);
+    expect(await send(t, TEXT, opts)).toMatchObject({ ok: false, error: 'box-unreadable' }); expect([t.keys, t.lines, t.box, t.stash]).toEqual([[], [], box, null]);
+  });
+  it('control, the whole box in the first look: the draft is saved, our text is sent and the draft comes back', async () => {
+    const t = terminal(); t.box = '\nNew human text';
+    expect(await send(t, TEXT, { onDraft: 'stash' })).toEqual({ ok: true, draftRestore: 'restored' }); expect([t.sent, t.box, t.stash]).toEqual([[TEXT], '\nNew human text', null]);
   });
   it.each<[string, Opts, string]>([['a /clear the caller left there', { ownStrandedClear: true }, '/clear'], ["a draft the caller asked to replace", { onDraft: 'replace' }, 'an old draft']])('%s, cut once it is gone: nothing is typed', async (_n, opts, box) => {
     const t = terminal(); t.box = box; cutWhen(t, () => count(t, 'C-u') === 1, Infinity, () => { t.box = '\ntheirs'; });
