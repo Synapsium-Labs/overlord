@@ -1274,7 +1274,7 @@ it.fails('a creation refused on its conversation\'s lock leaves nothing, and the
     const made = () => {
       const b = box();
       b.sh(`git init -q --bare -b main "$HOME/origin.git"; git init -q -b main "$HOME/projects/demo"; cd "$HOME/projects/demo"; git config gc.auto 0; git config maintenance.auto false
-        echo hi > README.md; git add README.md; git commit -qm init; git remote add origin "$HOME/origin.git"; git push -q -u origin main 2>/dev/null; git remote set-head origin -a >/dev/null`);
+        echo hi > seed.txt; git add seed.txt; git commit -qm init; git remote add origin "$HOME/origin.git"; git push -q -u origin main 2>/dev/null; git remote set-head origin -a >/dev/null`);
       return b;
     };
     const rows = (b: ReturnType<typeof box>, id: string): string[] => readdirSync(b.at('.cc-sessions')).filter((n) => n.startsWith(`${id}.`));
@@ -1393,7 +1393,7 @@ it.fails('a creation whose name cannot be written takes back what it made and no
     const made = () => {
       const b = box();
       b.sh(`git init -q --bare -b main "$HOME/origin.git"; git init -q -b main "$HOME/projects/demo"; cd "$HOME/projects/demo"; git config gc.auto 0; git config maintenance.auto false
-        echo hi > README.md; git add README.md; git commit -qm init; git remote add origin "$HOME/origin.git"; git push -q -u origin main 2>/dev/null; git remote set-head origin -a >/dev/null`);
+        echo hi > seed.txt; git add seed.txt; git commit -qm init; git remote add origin "$HOME/origin.git"; git push -q -u origin main 2>/dev/null; git remote set-head origin -a >/dev/null`);
       return b;
     };
     const rows = (b: ReturnType<typeof box>, id: string): string[] => readdirSync(b.at('.cc-sessions')).filter((n) => n.startsWith(`${id}.`));
