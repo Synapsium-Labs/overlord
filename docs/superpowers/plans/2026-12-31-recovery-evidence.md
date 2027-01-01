@@ -9,6 +9,14 @@ slice: recovery-evidence
   scenarios: TBD-recovery-reading, TBD-recovery-priority
 ```
 
+## Reproducing the operator's view
+
+The 189 existing recovery checks passed on the reviewed console. In a separate disposable render, the same account threshold claim appeared for both standing and unmeasured load. An unmeasured generation produced an incomplete-check claim in the decision and session result. The authority table retained those claims on lifted rows. The affected components and authority calculation match `e4b66de96`.
+
+Feed the result of `effectiveRung` into the console fixtures. Exercise standing, unmeasured and lifted readings with the same configured authority. Compare the binding and the condition table separately. At Chat, a condition capped at Advise can remain in the table without binding. An unmeasured isolation row must never claim that a shared user was observed. Keep the isolation measurement and ceiling with Fleet under #5841. Preserve unknown cause keys.
+
+Exercise a local request with `beginRenew` followed by a delayed response for a different press. A live acknowledgement survives a stale Shadow frame. In contrast, a mode-less `renew-pending` response ends on Shadow under today's contract. Check both. A degraded generation can retain an old operator due. That field alone cannot stand in for a pending request. Verify the separate two-failures warning in each case. Preserve the existing successful suppression of another send while the request waits.
+
 ## Delivery
 
 1. Confirm the plan and merge this specification via GitHub. Keep the branch. Agree the two scenario allocations with Fleet. This work can proceed with current authority readings while Fleet owns the separate server reason and single-session renewal paths. Coordinate the Waiting on you explanation in `ThroneModes.tsx` with #5819.
