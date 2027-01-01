@@ -322,15 +322,20 @@ export function overlordLanePortOf(d: OverlordLaneDeps): OverlordLanePort {
     drain: (ids) => d.serial(() => drainIds(ids)),
     // Wave 361: every refusal names its step and whether it lasts (`renewalPreCall.ts#BeforeRenewAnswer`), and an account read
     // that throws is a passing refusal of its own rather than a throw, so the act can feed the try to the machine.
-    beforeRenew: (id) => d.serial(async (): Promise<BeforeRenewAnswer> => {
+    // #6002: both writes go out only while the renewal is still meant, asked again right before each.
+    beforeRenew: (id, guard) => d.serial(async (): Promise<BeforeRenewAnswer> => {
       let facts: AccountFacts;
       try { facts = await readAccountFacts(d); } catch (e) {
         return { ok: false, step: 'facts', detail: e instanceof Error ? e.message : String(e), lasting: false };
       }
       const v = renewalSetOf(d.coord.designationRead(), id, facts);
       if (!v.ok) return { ok: false, step: 'designation', detail: v.detail, lasting: v.lasting };
+      let held = (await guard?.())?.() ?? null;
+      if (held !== null) return { ok: false, step: 'renewal-held', detail: held.detail, lasting: false, held };
       const set = await d.body.writeSet(id, { poolset: v.poolset, acctorder: v.acctorder });
       if (!set.ok) return { ok: false, step: 'set-write', detail: set.detail, lasting: writeRefusalLasts(set) };
+      held = (await guard?.())?.() ?? null;
+      if (held !== null) return { ok: false, step: 'renewal-held', detail: held.detail, lasting: false, held };
       const cls = await d.body.writeClass(id, v.model);
       return cls.ok ? { ok: true } : { ok: false, step: 'class-write', detail: cls.detail, lasting: writeRefusalLasts(cls) };
     }),

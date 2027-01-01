@@ -57,6 +57,16 @@ export type PreCallVerdict =
  * identity a go-live's restamp moves), and the claim for this try stands, still unanswered.
  */
 export function preCallVerdict(t: PreCallTarget, gen: PreCallGeneration, claims: PreCallClaims): PreCallVerdict {
+  const own = generationVerdict(t, gen);
+  if (!own.go) return own;
+  if (!claims.ok) return { go: false, why: 'unread', detail: `the claim could not be read (${claims.detail})` };
+  const mine = claims.calls.find((c) => c.try === t.try);
+  if (mine === undefined) return { go: false, why: 'claim', detail: `no claim stands for try ${t.try}` };
+  if (mine.answer !== null) return { go: false, why: 'claim', detail: `try ${t.try} was already answered (${mine.answer})` };
+  return { go: true };
+}
+/** That rule's first half, the generation alone: what the route writes before the claim are asked with (#6002), as no claim stands yet. */
+export function generationVerdict(t: PreCallTarget, gen: PreCallGeneration): PreCallVerdict {
   if (gen.kind === 'unread') return { go: false, why: 'unread', detail: `the generation could not be read (${gen.detail})` };
   if (gen.kind === 'gone') return { go: false, why: 'gone', detail: 'the generation is no longer live' };
   const g = gen.g;
@@ -66,10 +76,6 @@ export function preCallVerdict(t: PreCallTarget, gen: PreCallGeneration, claims:
   if (g.state !== 'clearing' || g.enteredAt !== t.episode || g.attempts !== t.try) {
     return { go: false, why: 'moved', detail: `the generation moved on (${g.state}, try ${g.attempts})` };
   }
-  if (!claims.ok) return { go: false, why: 'unread', detail: `the claim could not be read (${claims.detail})` };
-  const mine = claims.calls.find((c) => c.try === t.try);
-  if (mine === undefined) return { go: false, why: 'claim', detail: `no claim stands for try ${t.try}` };
-  if (mine.answer !== null) return { go: false, why: 'claim', detail: `try ${t.try} was already answered (${mine.answer})` };
   return { go: true };
 }
 
@@ -208,13 +214,15 @@ export const heldCallFeeds = (v: HeldCall): boolean => v.why === 'unread' || v.w
 // ── The step before the claim (wave 361) ─────────────────────────────────────────────────────────────────────────────
 
 /** The steps of the Overlord's write-set before a renew call (`overlordRoutes.ts#overlordLanePortOf`), each with its words: the
- *  account facts read, the designation's set (`renewalSetOf`), then the route record's set and class writes. A `Record`, so a
+ *  account facts read, the designation's set (`renewalSetOf`), then the route record's set and class writes, or (#6002) the check
+ *  before either of those, which held the renewal. A `Record`, so a
  *  new step is a compile error until it has its words. */
 export const BEFORE_RENEW_STEP_WORDS = {
   facts: 'the account facts could not be read',
   designation: 'the designation gave no set to write',
   'set-write': 'the set was not written',
   'class-write': 'the model class was not written',
+  'renewal-held': 'the renewal was held before a write',
 } as const;
 export type BeforeRenewStep = keyof typeof BEFORE_RENEW_STEP_WORDS;
 /** Whether a word is one of those steps: the guard the coordination code census admits them through (a step rides the
@@ -224,11 +232,15 @@ export const isBeforeRenewStep = (tok: string): tok is BeforeRenewStep => Object
 /** The write-set's answer: written, or which step refused, its detail, and whether the refusal lasts (`lasting`): no retry
  *  heals it until the operator or the designation changes (no Overlord bound or another bound, a set that does not spell, an
  *  empty ordered list, a write ccd refused). A refusal that does not last is a read that failed or a write whose answer was
- *  lost, which the next renewal may find healed. */
+ *  lost, which the next renewal may find healed. `held` (#6002, the step `renewal-held` alone): why the renewal is not meant any more, and
+ *  the try is treated as a held call, never fed as a refusal. */
 export type BeforeRenewAnswer =
   | { readonly ok: true }
-  | { readonly ok: false; readonly step: BeforeRenewStep; readonly detail: string; readonly lasting: boolean };
+  | { readonly ok: false; readonly step: BeforeRenewStep; readonly detail: string; readonly lasting: boolean; readonly held?: HeldCall };
 export type BeforeRenewRefusal = Extract<BeforeRenewAnswer, { ok: false }>;
+/** Asked right before each of those writes (#6002): waits for the reading that takes time, and answers the check itself, to be called with
+ *  nothing awaited between it and the write. Null: still meant. */
+export type RenewGuard = () => Promise<() => HeldCall | null>;
 
 /** Does a refused route write last? A write ccd answered and refused, or one the deployed ccd cannot make, does; one whose call
  *  did not run or whose answer was lost (`lost`, `overlordBody.ts#setRoute`) does not. */

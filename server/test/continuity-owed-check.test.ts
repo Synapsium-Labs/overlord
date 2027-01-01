@@ -29,6 +29,11 @@ import { fleetGenerationOf } from '../src/continuity/fleetGeneration.js';
 import { generationsPass, type GenReadings } from '../src/continuity/generationsLane.js';
 import { oweLiveCheckInTx } from '../src/continuity/owedCheckStore.js';
 import { runRenewalActs } from '../src/continuity/renewalActs.js';
+import type { RenewGuard } from '../src/continuity/renewalPreCall.js';
+import type { RegistryUuidRead } from '../src/coord/incarnationRebindPolicy.js';
+import { ccdOverlordBody } from '../src/coord/overlordBody.js';
+import { overlordLanePortOf } from '../src/coord/overlordRoutes.js';
+import { POOL_SET_CAP, ROUTE_CAP } from '../src/ccdargv.js';
 import { endOverlordGeneration, genExpectOf, genViewOf, restampOverlordGeneration } from '../src/continuity/continuityStore.js';
 import { OVERLORD_SPOT_PROBE_BODY, SPOT_PROBE_BODY, SPOT_PROBE_SUBJECT } from '../src/continuity/renewalFeed.js';
 import { registerContinuityRoutes } from '../src/continuity/routes.js';
@@ -36,6 +41,7 @@ import type { RenewResult } from '../src/continuity/sessionHost.js';
 import { gateActorOf } from '../src/accounts/audit.js';
 import { attributionIdentity } from '../src/auth/attributionIdentity.js';
 import { ccdSource } from './ccdWsHelpers.js';
+import { ROSTER, limit } from './sim/designationSets.js';
 import { mkTmp } from './tmpHelpers.js';
 
 const OVERLORD = 'overlord-quiet-otter';
@@ -90,6 +96,25 @@ function installation(file: string, id = OVERLORD) {
       host: { renew: async () => { calls += 1; if (held === null) return answers.shift() ?? { kind: 'started' }; held.called = true; return held.answer; }, deliver: async () => ({ kind: 'sent' }),
         contextUsage: async () => ({ kind: 'unmeasured', why: 'unread' }), receipt: async () => ({ kind: 'none' }) } } as never, planned);
   };
+  /** The planned acts with the Overlord's write-set as it is in production: the real port, over the real body, over a runner that only
+   *  records what it was asked to run. `reg` is the registry's word at each asking, `onWrite` runs while ccd takes a write. */
+  const sent: string[] = [];
+  const port = (onWrite: (argv: string) => void = () => undefined) => overlordLanePortOf({
+    serial: async <T>(fn: () => Promise<T>): Promise<T> => fn(), clock: { wall: () => wall }, coord: s, settle: {} as never,
+    facts: { roster: () => ROSTER, limits: async () => Object.fromEntries(ROSTER.accounts.map((a) => [a.id, limit()])), shares: async () => ({ kind: 'absent' }) },
+    body: ccdOverlordBody({ fleetState: () => ({ ccdVerbs: [ROUTE_CAP, POOL_SET_CAP, 'keep-awake-v1'] }), projects: async () => [], rowOf: async () => ({ kind: 'found' }),
+      generationOf: async () => ({ kind: 'absent' }), stop: async () => ({ ok: true, absent: false }), env: {},
+      runCcd: async (argv: readonly string[]) => { const line = argv.join(' '); sent.push(line); onWrite(line);
+        return { ran: true, ok: true, stdout: `released ${id}\n`, stderr: '', killed: false, signal: null, exitCode: 0 }; } } as never) } as never);
+  const actThroughPort = async (o: { reg?: () => RegistryUuidRead; onWrite?: (argv: string) => void } = {}): Promise<string[]> => {
+    sent.length = 0; const lane = port(o.onWrite);
+    await runRenewalActs({ coord: s, now: () => wall, log: (l: string) => { logs.push(l); }, memo, mail: () => true, registryUuid: async () => o.reg?.() ?? { kind: 'measured', uuid },
+      turns: { locked: (_id: string, fn: () => Promise<unknown>) => fn(), call: (_id: string, _hold: boolean, fn: () => Promise<unknown>) => fn() },
+      beforeRenew: (t: { sessionId: string }, guard: RenewGuard) => lane.beforeRenew(t.sessionId, guard),
+      host: { renew: async () => { calls += 1; return { kind: 'started' }; }, deliver: async () => ({ kind: 'sent' }), contextUsage: async () => ({ kind: 'unmeasured', why: 'unread' }),
+        receipt: async () => ({ kind: 'none' }) } } as never, planned);
+    return [...sent];
+  };
   /** The renew call goes out and hangs: what it answers, once it does. A server that stops never hears it. */
   const send = async (): Promise<(say: RenewResult) => Promise<void>> => {
     let say: (r: RenewResult) => void = () => undefined;
@@ -134,7 +159,7 @@ function installation(file: string, id = OVERLORD) {
   };
   const words = ['overlord-route-v1', 'overlord-answer-v1']; const lifted = () => 'lifted' as const;
   return {
-    s, gen, pass, act, send, asked, readCard, answer, mails, logs, degraded,
+    s, gen, pass, act, actThroughPort, port, sent, uuid: () => uuid, send, asked, readCard, answer, mails, logs, degraded,
     wait: (ms: number): void => { wall += ms; },
     now: (): number => wall,
     /** The old conversation's process is still running, whatever the host answered. */
@@ -733,6 +758,67 @@ describe('what begins the debt, and what does not', () => {
       const verdict = await f.answer(); levels.push(`${verdict} ${f.level()}`); await f.close();
     }
     expect(levels).toEqual(['passed full', 'none chat']);
+  });
+});
+
+describe('the two route writes before the Overlord\'s restart (#6002)', () => {
+  type Made = ReturnType<typeof installation>;
+  /** A proven Overlord whose live restart is planned and not yet taken. */
+  const restartPlanned = async (): Promise<Made> => {
+    const f = installation(':memory:'); f.designate(); f.turn('live'); f.begin(); await f.readCard(true); expect(await f.answer()).toBe('passed');
+    f.renewalDue({ kind: 'started' }); f.pass(); f.renewalOver(); expect(f.planned().map((p) => p.act)).toContainEqual({ kind: 'renew', try: 1 });
+    return f;
+  };
+  const words = (f: Made): (string | null)[] => (f.s.db.prepare('SELECT answer FROM continuity_renew_calls ORDER BY try').all() as { answer: string | null }[]).map((c) => c.answer);
+  const SET = /^route --session overlord-quiet-otter .*poolset=/; const CLASS = /^route --session overlord-quiet-otter .*class=opus/;
+  const other = { kind: 'measured', uuid: '99999999-1111-4111-8111-111111111111' } as const;
+  /** What changes, and what the held try leaves: the answers on its claims, and whether the next pass plans the same try again. */
+  const CHANGES: [string, (f: Made) => { reg?: () => RegistryUuidRead } | void, (string | null)[], boolean][] = [
+    ['renewal goes to Shadow', (f) => { f.turn('shadow'); }, ['refused'], false],
+    ['renewal goes to Shadow and Live again', (f) => { f.turn('shadow'); f.turn('live'); }, ['refused'], false],
+    ['the switch cannot be read', (f) => { f.s.db.exec('ALTER TABLE lane_arm_settings RENAME TO lost'); }, [], false],
+    ['the switch\'s changes cannot be read', (f) => { f.s.db.exec('ALTER TABLE renewal_scope_changes RENAME TO lost'); }, ['refused'], false],
+    ['a different startup is recorded', (f) => { f.s.insertStart({ sessionId: OVERLORD, reportId: 'report-other', uuid: other.uuid, source: 'startup', model: null, rowIncarnation: 'inc-1', reportedAt: f.now(), receivedAt: f.now() }); }, [], false],
+    ['a cleared conversation is recorded', (f) => { f.s.insertStart({ sessionId: OVERLORD, reportId: 'report-other', uuid: other.uuid, source: 'clear', model: null, rowIncarnation: 'inc-1', reportedAt: f.now(), receivedAt: f.now() }); }, [], false],
+    ['the starts cannot be read', (f) => { f.s.db.exec('ALTER TABLE continuity_starts RENAME TO lost'); }, [], false],
+    ['the generation moves on', (f) => { f.s.db.exec("UPDATE continuity_generations SET attempts = attempts + 1 WHERE state = 'clearing'"); }, [], false],
+    ['the registry names another conversation', () => ({ reg: () => other }), [], true],
+    ['the registry has no row', () => ({ reg: () => ({ kind: 'absent' }) }), [], true],
+    ['the registry cannot be read', () => ({ reg: () => ({ kind: 'unmeasured', detail: 'x' }) }), [], true],
+  ];
+  it.each(CHANGES)('neither goes out, and no restart, when between the plan and the act %s', async (_name, change, answers, again) => {
+    const f = await restartPlanned(); const o = change(f) ?? {};
+    expect(await f.actThroughPort(o)).toEqual([]); expect(f.calls()).toBe(0); expect(words(f)).toEqual(answers);
+    if (again) { f.pass(); expect(f.planned().map((p) => p.act)).toContainEqual({ kind: 'renew', try: 1 }); expect(await f.actThroughPort()).toHaveLength(2); expect(f.calls()).toBe(1); }
+    await f.close();
+  });
+  it('a fresh conversation that is recorded already is told as that, and not as one to wait for', async () => {
+    const f = await restartPlanned(); CHANGES.find(([n]) => n === 'a different startup is recorded')![1](f); f.logs.length = 0;
+    await f.actThroughPort(); expect(f.logs.filter((l) => l.includes('try 1 not made: '))).toHaveLength(1); expect(f.logs.join('\n')).not.toContain('try 1 waits');
+    await f.close();
+  });
+  it('a try held because renewal was switched off and on is never made under the new switch', async () => {
+    const f = await restartPlanned(); f.turn('shadow'); f.turn('live'); await f.actThroughPort();
+    for (let i = 0; i < 3; i += 1) { f.pass(); expect(f.planned().filter((p) => p.act.kind === 'renew')).toEqual([]); expect(await f.actThroughPort()).toEqual([]); }
+    expect([f.calls(), f.level(), f.s.liveCheck().state]).toEqual([0, 'full', 'passed']);
+    await f.close();
+  });
+  it.each(CHANGES)('the class does not go out, and no restart, when while the set is written %s', async (_name, change, answers) => {
+    const f = await restartPlanned(); let o: { reg?: () => RegistryUuidRead } = {}; const own = f.uuid();
+    const sent = await f.actThroughPort({ reg: () => o.reg?.() ?? { kind: 'measured', uuid: own }, onWrite: () => { o = change(f) ?? {}; } });
+    expect(sent).toHaveLength(1); expect(sent[0]).toMatch(SET); expect(f.calls()).toBe(0); expect(words(f)).toEqual(answers);
+    await f.close();
+  });
+  it('control: nothing changed, and the set, the class and one restart go out', async () => {
+    const f = await restartPlanned(); const sent = await f.actThroughPort();
+    expect(sent).toHaveLength(2); expect(sent[0]).toMatch(SET); expect(sent[1]).toMatch(CLASS); expect([f.calls(), words(f)]).toEqual([1, ['started']]);
+    await f.close();
+  });
+  it('control: what renewal owns is still cleaned up after it is switched off', async () => {
+    const f = await restartPlanned(); f.turn('shadow'); expect(await f.actThroughPort()).toEqual([]);
+    expect(await f.port().drain([OVERLORD])).toEqual({ stopped: [OVERLORD], owed: [] });
+    expect(f.sent.map((l) => l.split(' ')[0])).toEqual(['keep-awake', 'route', 'route']); expect(f.sent[1]).toMatch(/poolset=( |$)/);
+    await f.close();
   });
 });
 

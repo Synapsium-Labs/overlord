@@ -18,7 +18,7 @@
 // THE CALL'S TURNS (wave 360, after the roll's D-7541 and D-7552). The claim and the seal run in one turn of the coordination
 // serialiser and then the session's queue (`RenewTurns.locked`); that turn re-reads nothing, so they can land on a row a door
 // ended while the act waited for the serialiser. The call runs in a turn of its own: on the session's queue only, or on the
-// serialiser too for a role `renewCallHoldsSerialiser` (L1) names, the Overlord. In that same turn, just before the call,
+// serialiser too for a role `renewCallHoldsSerialiser` (L1) names, the Overlord. In that same turn, just before the call (`lastCheck`),
 // the registry's conversation is read, and then the generation row, this episode's claim rows, the session's recorded starts, the
 // lane's place in them, the renewal switch and the count of its changes (#5670), all judged by `lastVerdict` (L1). The session's own
 // state is not read (the roll's re-ask reads it: a send between the turns is left to ccd's `session-busy`). A held call
@@ -26,6 +26,7 @@
 // (`heldClaimOf`, L1) for three causes: the starts, or the registry, could not be read; a start of another conversation is stored that the
 // lane has not judged; the registry names another conversation. The try is fed to the machine as a ccd refusal
 // is when `heldCallFeeds` says so, keyed to the held try, so a generation that ended or moved to another try is left alone.
+// The Overlord's two route writes go out before the claim, and the same check is made right before each (#6002, `beforeRenew`).
 // So a door on the serialiser no longer waits for a coordinator's call, up to the runner's 300 s.
 //
 // Every line the acts type carries what it was planned for (`ActTarget.meant`), and is asked about again as the session's queue takes it
@@ -62,8 +63,8 @@ import {
   type AnswerFed, type ItemAbout, type KillAfter, type RenewalAct, type SealWindow,
 } from './renewalFeed.js';
 import {
-  ALL_STARTS, conversationVerdict, heldCallAnswer, heldCallFeeds, heldClaimOf, lastVerdict, preCallVerdict, receiptOf, receiptVerdict, replacementVerdict, refusedBeforeCallEvent, renewalSwitchVerdict, renewCallHoldsSerialiser,
-  scopeMarkVerdict, waitLimitVerdict, type BeforeRenewAnswer, type HeldCall,
+  ALL_STARTS, conversationVerdict, generationVerdict, heldCallAnswer, heldCallFeeds, heldClaimOf, lastVerdict, preCallVerdict, receiptOf, receiptVerdict, replacementVerdict, refusedBeforeCallEvent, renewalSwitchVerdict, renewCallHoldsSerialiser,
+  scopeMarkVerdict, waitLimitVerdict, type BeforeRenewAnswer, type HeldCall, type RenewGuard,
 } from './renewalPreCall.js';
 import { busyWaitOf, refusalText, refusalWaits } from './renewalRefusal.js';
 import type { DeliverMore, RenewResult, SessionHost, StillMeant } from './sessionHost.js';
@@ -110,7 +111,7 @@ export interface RenewalActsDeps {
    *  call, and (wave 361) the try is fed to the machine keyed to that try (`refusedBeforeCallEvent`): a lasting refusal degrades
    *  the generation once, a passing one leaves it as it was, as a ccd refusal does (#5670). Never asked for another role. Absent: no step (a test,
    *  a box with no designation). */
-  readonly beforeRenew?: (t: ActTarget) => Promise<BeforeRenewAnswer>;
+  readonly beforeRenew?: (t: ActTarget, guard?: RenewGuard) => Promise<BeforeRenewAnswer>;
   /** Did the designation's own Restart type the Overlord's first prompt into this generation within its pending window (wave
    *  357, fix B and fix round 1, F3; `overlordStartSteps.ts#recordFirstPrompts`)? Then the mint's first prompt is not typed
    *  again. A Create types none (Overlord wave 392). Absent: never (a test, a box with no designation). */
@@ -143,7 +144,7 @@ export interface OverlordAttemptPort {
 
 /** The watcher's one port into the designation (designation B): the attempt port, and the write-set step bound as `beforeRenew`. */
 export type OverlordLanePort = OverlordAttemptPort & {
-  beforeRenew(sessionId: string): Promise<BeforeRenewAnswer>;
+  beforeRenew(sessionId: string, guard?: RenewGuard): Promise<BeforeRenewAnswer>;
   /** The start lane's pass (`coord/overlordStartPass.ts#startPassOf`; auto-start PR 2 Task 9 recorded only, PR 3 Task 8 acts): it
    *  records the pass and starts, rebinds, restarts or arms under the start consent. `itemReach` is the watcher's item reach, so the
    *  item its stop raises pushes once. Absent: no pass (a test port, a server with no consent store wired). */
@@ -480,7 +481,8 @@ async function renew(deps: RenewalActsDeps, t: ActTarget, tryN: number, r: Count
   // deadline and asks for another handover: a lasting refusal degrades once (its item carries the refusal's words), a passing
   // one leaves the generation as it was, as a ccd refusal does (#5670).
   if (t.role === 'overlord' && deps.beforeRenew !== undefined) {
-    const w = await deps.beforeRenew(t);
+    const w = await deps.beforeRenew(t, () => lastCheck(deps, t, tryN, false));
+    if (!w.ok && w.held !== undefined) return heldTry(deps, t, tryN, w.held, null, r, say);
     if (!w.ok) {
       r.failed += 1;
       say(`try ${tryN} not made: ${w.step} refused before it${w.lasting ? ', lasting' : ''} (${w.detail})`);
@@ -500,43 +502,11 @@ async function renew(deps: RenewalActsDeps, t: ActTarget, tryN: number, r: Count
   // 2. The generation and the claim read again, then the call, in ONE turn of the session's queue (behind the serialiser only
   // for the role that keeps it), so whatever ran on either between the claim and here is seen beside the call.
   const callTurn = async (): Promise<{ readonly called: true; readonly answer: RenewResult } | { readonly called: false; readonly held: HeldCall }> => {
-    // The registry first, the one reading that is awaited: what changes while it is made is seen by those after it. Every other one
-    // is synchronous and nothing is awaited between the last and the call (#5670), so nothing those checked can change before it goes out.
-    const named = await deps.registryUuid?.(t.sessionId);
-    const calls = deps.coord.renewCallsOf(t.genId, t.episode);
-    const starts = deps.coord.startsOf(t.sessionId, ALL_STARTS);
-    const v = lastVerdict({
-      own: preCallVerdict({ ...t, try: tryN }, reread(deps, t.genId), calls),
-      receipt: receiptVerdict(receiptOf(starts, t.startId)), replaced: replacementVerdict(starts, t.startId, deps.coord.generationsCursor(GENERATIONS_LANE)),
-      renewal: renewalSwitchVerdict(deps.coord.renewalSwitch()), scope: scopeMarkVerdict(t.meant?.scopeMark, deps.coord.renewalScopeMark()),
-      limit: calls.ok ? waitLimitVerdict(calls.calls, deps.now()) : { go: true },
-      conversation: named === undefined ? { go: true } : conversationVerdict(starts, t.startId, named),
-    });
-    if (!v.go) return { called: false, held: v };
-    return { called: true, answer: await deps.host.renew(t.sessionId, t.n) };
+    const held = (await lastCheck(deps, t, tryN, true))();
+    return held === null ? { called: true, answer: await deps.host.renew(t.sessionId, t.n) } : { called: false, held };
   };
   const turn = await (turns === undefined ? callTurn() : turns.call(t.sessionId, renewCallHoldsSerialiser(t.role), callTurn));
-  if (!turn.called) {
-    // Held (fix round 1, F1, F4, F5): the claim answered `refused`, then the try fed as a ccd refusal is, when the rule says so.
-    // One count for the act: failed when a read or a write failed on the way, else skipped.
-    const claimOf = heldClaimOf(turn.held);
-    if (claimOf.kind === 'take-back') {
-      // #5670: the starts or the registry could not be read, or another conversation is there, so this try is still there to make:
-      // no failure, and the renewal's deadline ends the wait.
-      say(`try ${tryN} waits: ${turn.held.detail}`);
-      const back = deps.coord.releaseRenewCall(key);
-      if (back.ok) { r.skipped += 1; return; }
-      r.failed += 1; say(`try ${tryN}'s claim could not be taken back: it stays unanswered, and its deadline reads it as a lost answer`);
-      return;
-    }
-    say(`try ${tryN} not made: ${turn.held.detail}`);
-    const answer = heldCallAnswer(turn.held);
-    const written = deps.coord.answerRenewCall(key, claimOf.word);
-    if (!written.ok) say(`try ${tryN}'s claim could not be answered: it stays unanswered, and its deadline reads it as a lost answer`);
-    const fed = heldCallFeeds(turn.held) ? (await feedAnswer(deps, t, tryN, answer, r, say)).kind : 'not-fed';
-    if (turn.held.why === 'unread' || !written.ok || fed === 'unread' || fed === 'unwritten') r.failed += 1; else r.skipped += 1;
-    return;
-  }
+  if (!turn.called) return heldTry(deps, t, tryN, turn.held, key, r, say);
   const answer = turn.answer;
   // #5670: a refusal that waits is stored with its words and when it came: the renewal's first one begins its 10 minutes.
   const written = deps.coord.answerRenewCall(key, answer.kind,
@@ -548,6 +518,53 @@ async function renew(deps: RenewalActsDeps, t: ActTarget, tryN: number, r: Count
   const fed = await feedAnswer(deps, t, tryN, answer, r, say);
   if (fed.kind === 'unread') r.failed += 1;
   for (const extra of answerActs(answer, answerFedOf(fed))) await actOnce(deps, t, extra, r);
+}
+
+/** The last checks before anything of this renewal goes out to ccd (#5670, #6002): the restart call, and for the Overlord each of the two
+ *  route writes before it. The registry first, the one reading that is awaited; the answer then reads everything else and judges, with
+ *  nothing awaited, so nothing it checked can change before what its caller sends next. `claimed`: the try's claim stands and is read too;
+ *  the route writes come before the claim. */
+async function lastCheck(deps: RenewalActsDeps, t: ActTarget, tryN: number, claimed: boolean): Promise<() => HeldCall | null> {
+  const named = await deps.registryUuid?.(t.sessionId);
+  return () => {
+    const target = { ...t, try: tryN };
+    const g = reread(deps, t.genId);
+    const calls = deps.coord.renewCallsOf(t.genId, t.episode);
+    const starts = deps.coord.startsOf(t.sessionId, ALL_STARTS);
+    const v = lastVerdict({
+      own: claimed ? preCallVerdict(target, g, calls) : generationVerdict(target, g),
+      receipt: receiptVerdict(receiptOf(starts, t.startId)), replaced: replacementVerdict(starts, t.startId, deps.coord.generationsCursor(GENERATIONS_LANE)),
+      renewal: renewalSwitchVerdict(deps.coord.renewalSwitch()), scope: scopeMarkVerdict(t.meant?.scopeMark, deps.coord.renewalScopeMark()),
+      limit: calls.ok ? waitLimitVerdict(calls.calls, deps.now()) : { go: true },
+      conversation: named === undefined ? { go: true } : conversationVerdict(starts, t.startId, named),
+    });
+    return v.go ? null : v;
+  };
+}
+
+/** A try that was held: no call goes out (fix round 1, F1, F4, F5). Its claim, where one stands (`key`), answers `refused` or is taken
+ *  back, then the try is fed as a ccd refusal is, when the rule says so. One count for the act: failed when a read or a write failed on
+ *  the way, else skipped. */
+async function heldTry(deps: RenewalActsDeps, t: ActTarget, tryN: number, held: HeldCall, key: { generationId: number; episode: number; try: number } | null,
+  r: Counts, say: (l: string) => void): Promise<void> {
+  const claimOf = heldClaimOf(held);
+  if (claimOf.kind === 'take-back') {
+    // #5670: the starts or the registry could not be read, or another conversation is there, so this try is still there to make:
+    // no failure, and the renewal's deadline ends the wait.
+    say(`try ${tryN} waits: ${held.detail}`);
+    if (key === null || deps.coord.releaseRenewCall(key).ok) { r.skipped += 1; return; }
+    r.failed += 1; say(`try ${tryN}'s claim could not be taken back: it stays unanswered, and its deadline reads it as a lost answer`);
+    return;
+  }
+  say(`try ${tryN} not made: ${held.detail}`);
+  // Renewal was switched before the claim: the try is spent all the same, as a claimed one is, so the walk ends by the lane's rule and is
+  // never restarted under a switch it did not begin under. Claimed and answered at once: no call was out, and none reads so.
+  const spent = { generationId: t.genId, episode: t.episode, try: tryN };
+  if (key === null && held.why === 'off' && deps.coord.claimRenewCall(spent, deps.now()).ok) key = spent;
+  const written = key === null || deps.coord.answerRenewCall(key, claimOf.word).ok;
+  if (!written) say(`try ${tryN}'s claim could not be answered: it stays unanswered, and its deadline reads it as a lost answer`);
+  const fed = heldCallFeeds(held) ? (await feedAnswer(deps, t, tryN, heldCallAnswer(held), r, say)).kind : 'not-fed';
+  if (held.why === 'unread' || !written || fed === 'unread' || fed === 'unwritten') r.failed += 1; else r.skipped += 1;
 }
 
 /** What feeding a try's answer did: fed, with the state the step wrote; moved on from the try, with the state the generation
