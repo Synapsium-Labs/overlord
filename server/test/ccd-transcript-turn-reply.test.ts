@@ -981,7 +981,7 @@ function workTurn(progress: string, identity: Rec): Rec[] {
   ].map((row, i) => ({ ...row, ...identity, parentUuid: i === 0 ? null : U(i) }));
 }
 
-const workReport = (jq: string) => (source: Array<Rec | string>, limit: number, previous = '', session = '') => {
+const workReport = (jq: string) => (source: Array<Rec | string>, limit: number, previous = '', session = U(20)) => {
   const f = path.join(dir, `work-report-${seq++}.jsonl`);
   writeFileSync(f, jsonl(source), 'utf8');
   const r = spawnSyncGroup(jq, ['-L', LIB, '-Rsc', '--argjson', 'cap', String(limit),
@@ -995,6 +995,14 @@ const workReport = (jq: string) => (source: Array<Rec | string>, limit: number, 
 const identity = { sessionId: U(20), generation: 1 };
 const progress = String.fromCodePoint(128994) + ' Checking';
 const complete = workTurn(progress, identity);
+// @promise OVD-S156
+it('requires the Stop session for a marked batch too', () => {
+  for (const jq of jqBinaries()) for (const id of ['', U(21)]) {
+    const row = workReport(jq)(complete, 512, '', id);
+    expect(row['text']).toBe(progress + '\n\nReady\n\nReview first');
+    expect(row).not.toHaveProperty('work');
+  }
+});
 const prior = [user(9, 'earlier prompt', identity), asst(10, [text('earlier answer')], identity)];
 
 // One block per row. The two calls can precede both results, or the first
