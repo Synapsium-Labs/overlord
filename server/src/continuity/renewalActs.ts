@@ -31,7 +31,7 @@
 //
 // Every line the acts type carries what it was planned for (`ActTarget.meant`), and is asked about again as the session's queue takes it
 // up and right before every key (#6002, `lineOf`): one whose target changed or cannot be read stops there, for good. The registry's
-// conversation is read again beside each look at the pane, and a first prompt that it alone stopped stays owed.
+// conversation is read again before each look at the pane, and a first prompt that it alone stopped stays owed.
 //
 // The first prompt is sent at most once, though it may take many looks: while it waits (#5670, `firstPrompt`) the lane plans it
 // again at every pass, one `deliver` each. It re-reads its generation first and is typed only while that generation is still the
@@ -321,13 +321,13 @@ function reread(deps: RenewalActsDeps, genId: number): Reread {
   return g === undefined ? { kind: 'gone' } : { kind: 'live', g };
 }
 
-/** The conversation the registry names for a session, read beside each look of a send (#6002): `besideLook` for the sender, and `named`,
+/** The conversation the registry names for a session, read before each look of a send (#6002): `beforeLook` for the sender, and `named`,
  *  what the newest of those reads said. One that threw has not named one. Absent where no registry is wired. */
-export function namedBeside(read: RenewalActsDeps['registryUuid'], sessionId: string): { readonly besideLook: () => Promise<void>; readonly named: () => RegistryUuidRead } | undefined {
+export function namedBefore(read: RenewalActsDeps['registryUuid'], sessionId: string): { readonly beforeLook: () => Promise<void>; readonly named: () => RegistryUuidRead } | undefined {
   if (read === undefined) return undefined;
   let named: RegistryUuidRead = { kind: 'unmeasured', detail: 'it was not read' };
   return {
-    besideLook: async () => {
+    beforeLook: async () => {
       try { named = await read(sessionId); } catch (e) { named = { kind: 'unmeasured', detail: e instanceof Error ? e.message : String(e) }; }
     },
     named: () => named,
@@ -335,7 +335,7 @@ export function namedBeside(read: RenewalActsDeps['registryUuid'], sessionId: st
 }
 
 /** One line's question, for `deliver`'s `stillMeant` (#6002): `lineVerdict` (L1) over the raw rows, read anew at each moment it is
- *  asked, and over the registry's conversation as it was read beside the look before that moment (`more`). `stopped` answers whether it
+ *  asked, and over the registry's conversation as it was read right before the last look of that moment (`more`). `stopped` answers whether it
  *  said stop, and then has logged what became of the line and counted it: a target that changed before a character was typed is skipped,
  *  everything else failed. A line that stopped is never tried again, but for a first prompt the registry alone stopped: `byRegistry` has
  *  that stop's words, or null. */
@@ -344,7 +344,7 @@ function lineOf(deps: RenewalActsDeps, t: ActTarget, what: string): { readonly s
   let stop: { readonly at: LineMoment; readonly why: 'changed' | 'unread'; readonly detail: string; readonly by?: 'registry' } | null = null;
   const kind = lineKindOf(t.meant?.state ?? 'carded');
   const { coord } = deps;
-  const beside = namedBeside(deps.registryUuid, t.sessionId);
+  const beside = namedBefore(deps.registryUuid, t.sessionId);
   const now = (): LineVerdict => {
     try {
       return lineVerdict(t, kind, { row: reread(deps, t.genId), renewal: coord.renewalSwitch(), scope: coord.renewalScopeMark(), designation: coord.designationRead(),
@@ -359,7 +359,7 @@ function lineOf(deps: RenewalActsDeps, t: ActTarget, what: string): { readonly s
       stop = { at, ...v };
       return 'stop';
     },
-    more: beside === undefined ? {} : { besideLook: beside.besideLook },
+    more: beside === undefined ? {} : { beforeLook: beside.beforeLook },
     byRegistry: () => (stop?.by === 'registry' ? stop.detail : null),
     stopped: (r, say) => {
       if (stop === null) return false;

@@ -1648,10 +1648,11 @@ export function sendPrompt(
            *  throw, returns `target-moved`: before the first character nothing was typed, after it the text was not submitted by
            *  the Enter it stopped. The caller knows which moment it answered. */
           stillMeant?: (at: SendMoment) => 'go' | 'stop';
-          /** #6002: what `stillMeant` must know and can only wait for. Asked as the session's queue takes the line up, and started with
-           *  every look one of this call's keys can follow, never before it. Both are waited for, then `stillMeant` is asked, and nothing
-           *  is awaited between that and the key. A throw counts as `stop`. With it every Enter takes a look of its own. */
-          besideLook?: () => Promise<void> } = {},
+          /** #6002: what `stillMeant` must know and can only wait for. Asked as the session's queue takes the line up, and before every
+           *  look one of this call's keys can follow. It is waited for first, and the look is begun only then: the look is the last thing
+           *  waited for before the key, so a person's edit made while this was asked is in it. Then `stillMeant` is asked, and the key
+           *  goes. A throw counts as `stop`. With it every Enter takes a look of its own. */
+          beforeLook?: () => Promise<void> } = {},
 ): Promise<SendResult> {
   const left = leftBy(d.queue);
   const sleep = d.sleep ?? defaultSleep;
@@ -1672,15 +1673,15 @@ export function sendPrompt(
   // D-6010: the body is one attempt; a failure after its `C-s` is handed to `giveBackStash` before the slot frees.
   let told = true;
   const ask = async (): Promise<void> => {
-    try { await opts.besideLook?.(); told = true; } catch { told = false; }
+    try { await opts.beforeLook?.(); told = true; } catch { told = false; }
   };
   /** #6002: is the text still meant for this session? A caller whose own reading throws has not said so. */
   const moved = (at: SendMoment): boolean => {
     try { return !told || opts.stillMeant?.(at) === 'stop'; } catch { return true; }
   };
-  /** One look, the caller's question started with it. The stash and the clears look through it too, as typing follows their last one. */
-  const look = async (): Promise<string | null> => (opts.besideLook === undefined ? d.tmux.captureAnsi(id) : (await Promise.all([d.tmux.captureAnsi(id), ask()]))[0]);
-  const asking: SendDeps = opts.besideLook === undefined ? d : { ...d, tmux: Object.assign(Object.create(d.tmux) as Tmux, { captureAnsi: look }) };
+  /** One look, the caller's question answered before it begins. The stash and the clears look through it too, as typing follows their last one. */
+  const look = async (): Promise<string | null> => { if (opts.beforeLook !== undefined) await ask(); return d.tmux.captureAnsi(id); };
+  const asking: SendDeps = opts.beforeLook === undefined ? d : { ...d, tmux: Object.assign(Object.create(d.tmux) as Tmux, { captureAnsi: look }) };
   const TARGET_MOVED = { ok: false, error: 'target-moved' } as const;
   const attempt = async (carry: StashCarry): Promise<SendResult> => {
     const pane = await look();
@@ -1757,7 +1758,7 @@ export function sendPrompt(
     const own: OwnText = {
       holds: (now) => holdsWhole(now, parts, provenance),
       gate: async (again, taken = again ? undefined : echoLook) => {
-        let now = taken === undefined || opts.besideLook !== undefined ? await look() : taken;
+        let now = taken === undefined || opts.beforeLook !== undefined ? await look() : taken;
         // Our own typing may still be being drawn, so before the first Enter of a text this call typed it is looked at again, as long
         // as the echo check waits at least. A text found in the box was drawn already, and a second Enter goes by one look alone.
         for (let looks = 1; !again && provenance !== 'unproven' && looks < ECHO_TRIES && (now === null || !own.holds(now)); looks++) {
@@ -2174,7 +2175,7 @@ export function sendPrompt(
     return submit(stillStartsWith(needle));
   };
   return d.queue.run(id, async (): Promise<SendResult> => {
-    if (opts.besideLook !== undefined) await ask();
+    if (opts.beforeLook !== undefined) await ask();
     if (opts.recheck?.() === 'stop' || moved('queue')) return TARGET_MOVED;
     const carry: StashCarry = { held: null, typed: [], givenBack: false, takenBack: false };
     const before = left.get(id);

@@ -57,7 +57,7 @@ async function world() {
   const run: Runner = async (cmd, args) => (args[0] === 'list-panes' ? { ...tmux(0), stdout: `${PID}\n` } : t.run(cmd, args));
   const cfg = configDirFor(testDeps(home).cfg, 'claude')!;
   const db = path.join(home, '.ccrc', 'coord.db');
-  const w = { t, reg: path.join(home, '.cc-sessions'), turn: null as (() => void) | null, idleSince: T_NOTICE, coord: null as unknown as CoordStore, watcher: null as unknown as FleetWatcher };
+  const w = { t, reg: path.join(home, '.cc-sessions'), turn: null as (() => void) | null, reading: null as (() => void) | null, idleSince: T_NOTICE, coord: null as unknown as CoordStore, watcher: null as unknown as FleetWatcher };
   const put = (file: string, text: string): void => { mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, text); };
   /** The session's files as they read at this moment: idle and quiet for more than a minute. */
   const idle = (): void => {
@@ -77,7 +77,8 @@ async function world() {
     w.coord = new CoordStore(openCoordDb(db));
     const notifyLog = new NotifyLog(path.join(home, '.ccrc', 'notify.json')); await notifyLog.load();
     const own = testDeps(home, run); const queue = { run: <T>(id: string, fn: () => Promise<T>): Promise<T> => own.queue.run(id, () => { w.turn?.(); return fn(); }) };
-    const deps = { ...own, queue, coord: w.coord, notifyLog, viewers: { isVisible: () => false } } as unknown as Deps;
+    const io = { ...own.io, readFileMeasured: async (f: string) => { const read = await own.io.readFileMeasured(f); if (f === path.join(w.reg, `${ID}.uuid`)) w.reading?.(); return read; } };
+    const deps = { ...own, io, queue, coord: w.coord, notifyLog, viewers: { isVisible: () => false } } as unknown as Deps;
     w.watcher = quietAtTestEnd(new FleetWatcher(withFakeClock(deps), new Bus(), 2000, path.join(home, 'state-cache.json')));
     const box = t.look; t.look = () => null; await w.watcher.tick(); t.look = box;
   };
@@ -175,7 +176,11 @@ describe('the renewal\'s own request for a handover is for the conversation it w
   };
   const MOMENTS: [string, (w: World, then: () => void) => void, string[]][] = [
     ['as the queue takes it', (w, then) => { w.turn = () => { w.turn = null; then(); }; }, []],
-    ['before its first key', (w, then) => { w.t.at = (what) => { if (what === 'look') { w.t.at = null; then(); } }; }, []],
+    // The registry is asked before the look (#6005): the change comes while that question is still to be asked, or at the look for a mail it is not asked for.
+    ['before its first key', (w, then) => {
+      const once = (): void => { w.reading = null; w.t.at = null; then(); };
+      w.turn = () => { w.turn = null; w.reading = once; w.t.at = (what) => { if (what === 'look') once(); }; };
+    }, []],
     ['before its first character', (w, then) => { w.t.at = (_what, k) => { if (k === 'C-s') { w.t.at = null; then(); } }; }, ['C-s', 'C-s']],
     ['before its Enter', (w, then) => { w.t.at = (_what, k) => { if (k.length > 8) { w.t.at = null; then(); } }; }, ['C-s', 'line', 'C-u', 'C-s']],
     ['before its second Enter', (w, then) => { w.t.swallow = 1; w.t.at = (_what, k) => { if (k === 'Enter') { w.t.at = null; then(); } }; }, ['C-s', 'line', 'Enter', 'C-u', 'C-s']],

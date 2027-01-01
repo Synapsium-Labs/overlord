@@ -65,10 +65,10 @@ export type RenewKind = RenewResult['kind'];
 export type BeforeTyping = () => 'go' | 'stop';
 /** Is the line still meant for what it was planned for, at this moment (#6002)? */
 export type StillMeant = (at: LineMoment) => 'go' | 'stop';
-/** `besideLook` (#6002): what `stillMeant` must know and can only wait for, asked with every look at the pane that a key can follow; the
+/** `beforeLook` (#6002): what `stillMeant` must know and can only wait for, asked before every look at the pane that a key can follow; the
  *  caller keeps what it read. `finish`: this line was typed before and left in the box, so nothing is typed now, and Enter is pressed only
  *  where the whole box is exactly it. */
-export interface DeliverMore { readonly besideLook?: () => Promise<void>; readonly finish?: true }
+export interface DeliverMore { readonly beforeLook?: () => Promise<void>; readonly finish?: true }
 
 /** `deliver`'s answers: typed, refused by the pane (a dialog, a draft, a session not alive), or no answer. `typeStop` (#5670): the
  *  typing began and stopped, where and why; given only to a caller that gave `beforeTyping`. `takenBack` (#6002): the line was typed and

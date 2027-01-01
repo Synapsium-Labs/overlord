@@ -28,6 +28,12 @@ function inWindow(w: TargetWorld, at: LineMoment, then: () => void): void {
     : what === 'key' && (at === 'typing' ? key === 'C-s' : at === 'enter' ? key.length > 8 : key === 'Enter'));
   w.t.at = (what, key) => { if (hit(what, key)) { w.t.at = null; then(); } };
 }
+/** The same for the registry, which is asked before each look: a change in the first look itself is seen only before the next one, so here
+ *  it comes while the question before that look is still to be asked. */
+function registryWindow(w: TargetWorld, at: LineMoment, then: () => void): void {
+  if (at !== 'first-key') { inWindow(w, at, then); return; }
+  w.x.reading = () => { w.x.reading = null; then(); };
+}
 /** What each moment leaves behind over a person's draft: our keys, and how many Enters of them. */
 const MOMENTS: [LineMoment, RegExp, number][] = [
   ['queue', /^$/, 0], ['first-key', /^$/, 0], ['typing', /^C-s,C-s$/, 0], ['enter', /^C-s,line,(C-u,)+C-s$/, 0], ['enter-again', /^C-s,line,Enter,(C-u,)+C-s$/, 1],
@@ -179,9 +185,9 @@ describe.each(['coordinator', 'overlord'] as const)('the first prompt of the %s'
   describe.each(MOMENTS)('the registry, read again at "%s"', (at, keys, enters) => {
     it.each(NAMED)('no key follows when it %s: the draft is given back, and the prompt stays owed', async (_name, change) => {
       const { w, p } = await promptPlanned(who); w.t.box = DRAFT; const own = w.uuid(); const now = w.now();
-      inWindow(w, at, () => { change(w); });
+      registryWindow(w, at, () => { change(w); });
       const r = await w.act(p);
-      expect(w.t.at).toBeNull(); expect(keysOf(w)).toMatch(keys); expect(w.t.keys.filter((k) => k === 'Enter')).toHaveLength(enters);
+      expect([w.t.at, w.x.reading]).toEqual([null, null]); expect(keysOf(w)).toMatch(keys); expect(w.t.keys.filter((k) => k === 'Enter')).toHaveLength(enters);
       expect(w.t.sent).toEqual([]); expect([w.t.box, w.t.stash]).toEqual([DRAFT, null]);
       expect([r.failed, r.skipped]).toEqual([0, 1]); expect(stored(w)).toEqual({ since: now, write: null });
       expect(w.logs.filter((l) => l.includes('the first prompt waits: '))).toHaveLength(1);
@@ -191,6 +197,22 @@ describe.each(['coordinator', 'overlord'] as const)('the first prompt of the %s'
       expect(w.t.sent).toEqual([FIRST[who]]); expect([w.t.box, w.t.stash]).toEqual([DRAFT, null]); expect(stored(w)).toEqual({ since: null, write: 'sent' });
       w.close();
     });
+  });
+
+  // The registry is slow to answer, and a person edits the box while it is asked: the look that follows shows the edit (#6005).
+  it.each<[string, string, (key: string) => boolean, string]>([
+    ['its first Enter', '', (k) => k.length > 8, 'line'], ['its second Enter', '', (k) => k === 'Enter', 'line,Enter'], ['its first character', DRAFT, (k) => k === 'C-s', 'C-s'],
+  ])('an edit made while the registry is asked, before %s: no key follows, and the edit stays', async (_n, box, after, keys) => {
+    const { w, p } = await promptPlanned(who); w.t.box = box; if (keys.endsWith('Enter')) w.t.swallow = 1; let edited = '';
+    w.t.at = (what, key) => { if (what === 'key' && after(key)) { w.t.at = null; w.x.reading = () => { w.x.reading = null; edited = `${w.t.box} and a word of mine`; w.t.box = edited; }; } };
+    await w.act(p);
+    expect(edited).not.toBe(''); expect(keysOf(w)).toBe(keys); expect([w.t.box, w.t.sent]).toEqual([edited, []]);
+    w.close();
+  });
+  it('control: the same slow answers and no edit are one Enter', async () => {
+    const { w, p } = await promptPlanned(who); let reads = 0; w.x.reading = () => { reads += 1; };
+    await w.act(p); expect(reads).toBeGreaterThan(2); expect(keysOf(w)).toBe('line,Enter'); expect(w.t.sent).toEqual([FIRST[who]]);
+    w.close();
   });
 
   it.each(PROCESSES)('a prompt the registry stopped keeps the time it first waited from, and is typed once later, by %s', async (_n, fresh) => {
@@ -352,7 +374,7 @@ describe('the lines of a conversation at work', () => {
     describe.each(MOMENTS)('the registry, read again at "%s"', (at, keys, enters) => {
       it.each(NAMED)('no key follows when it %s, the draft is given back and it is not tried again', async (_n, change) => {
         const { w, p } = await atWork(who, state, act, role); w.t.box = DRAFT; const own = w.uuid();
-        inWindow(w, at, () => { change(w); });
+        registryWindow(w, at, () => { change(w); });
         await w.act(p); expect(keysOf(w)).toMatch(keys); expect(w.t.keys.filter((k) => k === 'Enter')).toHaveLength(enters);
         expect([w.t.box, w.t.stash, w.t.sent]).toEqual([DRAFT, null, []]); expect(stored(w).since).toBeNull();
         w.name(own); await w.go(PERIOD); expect(w.t.sent.filter((l) => l !== FIRST[who as 'coordinator'])).toEqual([]);
@@ -402,7 +424,7 @@ describe('the designation\'s own start', () => {
     await host.deliver('overlord-quiet-otter', 'overlord-first-prompt', () => 'go', () => 'stop'); expect(asked).toEqual(['go', 'stop']);
   });
   it('and what the sender asks beside each look, with whether the line is only to be finished', async () => {
-    const more = { besideLook: async () => undefined, finish: true } as const; let got: unknown;
+    const more = { beforeLook: async () => undefined, finish: true } as const; let got: unknown;
     const host = recordFirstPrompts({ deliver: async (_id, _p, _b, _s, m) => { got = m; return { kind: 'refused', reason: 'target-moved' }; } }, () => 0).host;
     await host.deliver('overlord-quiet-otter', 'overlord-first-prompt', undefined, undefined, more); expect(got).toBe(more);
   });

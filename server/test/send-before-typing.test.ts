@@ -110,7 +110,7 @@ describe('sendPrompt asks stillMeant at each of its steps', () => {
   });
 });
 
-describe('sendPrompt asks besideLook with each look that a key can follow', () => {
+describe('sendPrompt asks beforeLook before each look that a key can follow', () => {
   /** A pane with a draft whose first Enter puts nothing through: what was looked at, asked and pressed, in order. `slow` answers later. */
   async function order(beside: (() => Promise<void>) | undefined, stillMeant: () => 'go' | 'stop' = () => 'go') {
     let box = boxed(DRAFT); let held: string | null = null; const seen: string[] = []; let enters = 0;
@@ -125,15 +125,27 @@ describe('sendPrompt asks besideLook with each look that a key can follow', () =
       return { ran: true, code: 0, stdout: args[0] === 'capture-pane' ? box : '', stderr: '' };
     };
     const res = await sendPrompt({ tmux: new Tmux(run), queue: new KeyedQueue(), sleep: async () => undefined }, 'lane-a', 'hello',
-      { onDraft: 'stash', stillMeant: () => { seen.push('judged'); return stillMeant(); }, ...(beside === undefined ? {} : { besideLook: () => { seen.push('asked'); return beside().then(() => { seen.push('told'); }); } }) });
+      { onDraft: 'stash', stillMeant: () => { seen.push('judged'); return stillMeant(); }, ...(beside === undefined ? {} : { beforeLook: () => { seen.push('asked'); return beside().then(() => { seen.push('told'); }); } }) });
     return { res, seen };
   }
-  it('before every key: a look, the question begun after it, both answers, the judgement, then the key with nothing between', async () => {
+  it('before every key: the question, its answer, only then the look, the judgement, and the key with nothing between', async () => {
     const { res, seen } = await order(() => new Promise((r) => { setImmediate(r); })); expect(res).toMatchObject({ ok: true });
     const keys = seen.flatMap((s, i) => (['C-s', 'text', 'Enter'].includes(s) ? [i] : []));
     expect(keys.map((i) => seen[i])).toEqual(['C-s', 'text', 'Enter', 'Enter']);
-    for (const i of keys) expect(seen.slice(i - 4, i), `key ${i}`).toEqual(['look', 'asked', 'told', 'judged']);
+    for (const i of keys) expect(seen.slice(i - 4, i), `key ${i}`).toEqual(['asked', 'told', 'look', 'judged']);
     expect(seen.slice(0, 3)).toEqual(['asked', 'told', 'judged']);
+  });
+  // A draft of three rows, replaced: `edited` is the question before which a person types into what is left of it, counted from 1.
+  it.each([['before a second clear', 3, 1], ['never', 0, 4]] as const)('an edit made while the question is out, %s: cleared no further', async (_n, edited, clears) => {
+    const rows = ['one', 'two', 'three']; const keys: string[] = []; let asked = 0;
+    const run: Runner = async (_cmd, args) => {
+      if (args[0] === 'send-keys') { const key = args.at(-1)!; keys.push(args.includes('-l') ? 'text' : key); if (key === 'C-u') rows.pop(); if (args.includes('-l')) rows.push(key); if (key === 'Enter') rows.length = 0; }
+      return { ran: true, code: 0, stdout: args[0] === 'capture-pane' ? boxed(rows.join('\n  ')) : '', stderr: '' };
+    };
+    const beforeLook = async (): Promise<void> => { asked += 1; const mine = asked === edited; await new Promise((r) => { setImmediate(r); }); if (mine) rows.push('a word of mine'); await new Promise((r) => { setImmediate(r); }); };
+    const res = await sendPrompt({ tmux: new Tmux(run), queue: new KeyedQueue(), sleep: async () => undefined }, 'lane-a', 'hello', { onDraft: 'replace', beforeLook, stillMeant: () => 'go' });
+    if (edited > 0) { expect(res).toMatchObject({ ok: false, error: 'draft-clear-failed' }); expect(keys).toEqual(['C-u']); expect(rows).toEqual(['one', 'two', 'a word of mine']); }
+    else { expect(res).toMatchObject({ ok: true }); expect(keys).toEqual([...Array.from({ length: clears - 1 }, () => 'C-u'), 'text', 'Enter']); }
   });
   it('a question that throws has not been answered: no key, whatever stillMeant says', async () => {
     const { res, seen } = await order(async () => { throw new Error('link dropped'); }); expect(res).toMatchObject({ ok: false, error: 'target-moved' });
