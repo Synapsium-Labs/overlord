@@ -59,8 +59,8 @@ export function recordFirstPrompts(host: Pick<SessionHost, 'deliver'>, wall: () 
   const sent = new Map<string, { readonly at: number; gen: number | null }>();
   return {
     host: {
-      deliver: async (id, prompt, beforeTyping, stillMeant) => {
-        const d = await host.deliver(id, prompt, beforeTyping, stillMeant);
+      deliver: async (id, prompt, beforeTyping, stillMeant, more) => {
+        const d = await host.deliver(id, prompt, beforeTyping, stillMeant, more);
         if (d.kind === 'sent' && prompt === 'overlord-first-prompt') sent.set(id, { at: wall(), gen: null });
         return d;
       },

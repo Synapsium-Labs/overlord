@@ -8,7 +8,7 @@
 import type { FleetRole } from '../../../shared/fleetRoles.js';
 import type { RegistryUuidRead } from '../coord/incarnationRebindPolicy.js';
 import type { GenEvent } from './generationMachine.js';
-import { unjudgedConversation, type StartRead } from './lineTarget.js';
+import { namedVerdict, unjudgedConversation, type StartRead } from './lineTarget.js';
 import { busyWaitOf, type StoredCall } from './renewalRefusal.js';
 import type { ReceiptRead } from './sessionHost.js';
 
@@ -146,12 +146,8 @@ export function replacementVerdict(starts: ReceiptStarts, sinceStartId: number, 
 export function conversationVerdict(starts: ReceiptStarts, sinceStartId: number, named: RegistryUuidRead): PreCallVerdict {
   const own = starts.ok ? starts.rows.find((s) => s.id === sinceStartId) : undefined;
   if (own === undefined) return { go: false, why: 'receipt-unread', detail: `the conversation of start ${sinceStartId} could not be read` };
-  switch (named.kind) {
-    case 'measured': return named.uuid === own.uuid ? { go: true } : { go: false, why: 'replaced', detail: 'the registry names another conversation' };
-    case 'absent': return { go: false, why: 'registry-unread', detail: 'the registry has no row for the session' };
-    case 'unmeasured': return { go: false, why: 'registry-unread', detail: `the registry's conversation could not be read (${named.detail})` };
-    default: { const never: never = named; return never; }
-  }
+  const v = namedVerdict(own, named);
+  return v.same ? { go: true } : { go: false, why: v.why === 'changed' ? 'replaced' : 'registry-unread', detail: v.detail };
 }
 
 /** The call's last checks, in the order their answers count: the generation and its claim, a start already recorded, the switch

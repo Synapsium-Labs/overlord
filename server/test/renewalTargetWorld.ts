@@ -10,6 +10,7 @@ import { HIBERNATE_FRESH_CAP } from '../src/ccdargv.js';
 import { snapshotFactsJson } from '../src/continuity/card.js';
 import type { GenReadings, PlannedAct } from '../src/continuity/generationsLane.js';
 import type { BeforeRenewAnswer } from '../src/continuity/renewalPreCall.js';
+import { REGISTRY_READ_MS } from '../src/continuity/renewalWiring.js';
 import type { CcdResult } from '../src/coord/ports.js';
 import type { ExecResult, Runner } from '../src/exec.js';
 import { localIO } from '../src/io.js';
@@ -74,9 +75,11 @@ export interface Terminal {
   readonly keys: string[]; readonly lines: string[]; readonly sent: string[];
   readonly run: Runner;
 }
+const realTimeout = globalThis.setTimeout;
 export function terminal(): Terminal {
-  // This terminal shows every key at once, so the sender's waits between its looks are not slept through.
-  vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void) => setImmediate(fn)) as never);
+  // This terminal shows every key at once, so the sender's waits between its looks are not slept through. The registry's time limit is no
+  // such wait: it runs on the real clock.
+  vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) => (ms === REGISTRY_READ_MS ? realTimeout(fn, ms) : setImmediate(fn))) as never);
   const t: Terminal = {
     box: '', stash: null, running: false, cols: 200, height: 0, words: false, tab: '\t', twoKills: false, swallow: 0, look: null, fails: null, at: null, keys: [], lines: [], sent: [],
     run: async (_cmd, args) => {

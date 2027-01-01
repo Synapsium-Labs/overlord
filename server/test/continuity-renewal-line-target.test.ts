@@ -8,6 +8,7 @@ import type { DesignationRead } from '../../shared/overlord-designation.js';
 import { designationMarkOf, lineVerdict, ownStartStands, plannedFor, type LineFacts, type LineMoment } from '../src/continuity/lineTarget.js';
 import type { ActTarget, PlannedAct } from '../src/continuity/generationsLane.js';
 import type { RenewalAct } from '../src/continuity/renewalFeed.js';
+import { REGISTRY_READ_MS, registryUuidInTime } from '../src/continuity/renewalWiring.js';
 import { recordFirstPrompts, restartBody, type StartStepsDeps } from '../src/coord/overlordStartSteps.js';
 import { removeTmpFixtures } from './tmpHelpers.js';
 import { PERIOD, targetWorld, uuidOf, type TargetWorld, type Who } from './renewalTargetWorld.js';
@@ -50,6 +51,13 @@ const OVERLORD_CHANGES: Change[] = [
   ['the designation moves on', (w) => { w.sql('UPDATE overlord_designation SET term = term + 1'); }],
   ['the designation cannot be read', (w) => { w.sql('ALTER TABLE overlord_designation RENAME TO lost'); }, (w) => { w.sql('ALTER TABLE lost RENAME TO overlord_designation'); }],
 ];
+
+/** The session runs another conversation that no start has reported, or the registry cannot say which. */
+const NAMED: [string, (w: TargetWorld) => void][] = [
+  ['names another conversation', (w) => { w.name(uuidOf(99)); }], ['has no row for it', (w) => { w.unregister('gone'); }], ['cannot be read', (w) => { w.unregister('unreadable'); }],
+];
+const PROCESSES = [['this process', false], ['a new process', true]] as const;
+const stored = (w: TargetWorld): { since: number | null; write: string | null } => { const g = w.gen(); return { since: g.promptWaitsSince, write: g.promptWrite }; };
 
 /** Restarted, its fresh conversation minted, and the first prompt planned and not yet taken. */
 async function promptPlanned(who: Who): Promise<{ w: TargetWorld; p: readonly PlannedAct[] }> {
@@ -167,6 +175,107 @@ describe.each(['coordinator', 'overlord'] as const)('the first prompt of the %s'
     w.close();
   });
 
+  describe.each(MOMENTS)('the registry, read again at "%s"', (at, keys, enters) => {
+    it.each(NAMED)('no key follows when it %s: the draft is given back, and the prompt stays owed', async (_name, change) => {
+      const { w, p } = await promptPlanned(who); w.t.box = DRAFT; const own = w.uuid(); const now = w.now();
+      inWindow(w, at, () => { change(w); });
+      const r = await w.act(p);
+      expect(w.t.at).toBeNull(); expect(keysOf(w)).toMatch(keys); expect(w.t.keys.filter((k) => k === 'Enter')).toHaveLength(enters);
+      expect(w.t.sent).toEqual([]); expect([w.t.box, w.t.stash]).toEqual([DRAFT, null]);
+      expect([r.failed, r.skipped]).toEqual([0, 1]); expect(stored(w)).toEqual({ since: now, write: null });
+      expect(w.logs.filter((l) => l.includes('the first prompt waits: '))).toHaveLength(1);
+      // Still not the conversation it is for: no key, and not a second line in the log.
+      w.t.keys.length = 0; w.wait(PERIOD); await w.act(p.map((a) => ({ ...a }))); expect(w.t.keys).toEqual([]);
+      w.name(own); await w.go(PERIOD);
+      expect(w.t.sent).toEqual([FIRST[who]]); expect([w.t.box, w.t.stash]).toEqual([DRAFT, null]); expect(stored(w)).toEqual({ since: null, write: 'sent' });
+      w.close();
+    });
+  });
+
+  it.each(PROCESSES)('a prompt the registry stopped keeps the time it first waited from, and is typed once later, by %s', async (_n, fresh) => {
+    for (const at of ['first-key', 'enter'] as const) {
+      const { w, p } = await promptPlanned(who); w.t.box = DRAFT; const own = w.uuid(); const since = w.now();
+      w.t.running = true; await w.act(p); expect(stored(w)).toEqual({ since, write: null });
+      w.t.running = false; w.wait(PERIOD); const again = w.plan(); expect(again.map((a) => a.act.kind)).toContain('first-prompt');
+      inWindow(w, at, () => { w.name(uuidOf(99)); });
+      await w.act(again); expect(stored(w)).toEqual({ since, write: null }); expect([w.t.box, w.t.sent]).toEqual([DRAFT, []]);
+      if (fresh) await w.reopen();
+      w.name(own); await w.go(PERIOD); expect(w.t.sent).toEqual([FIRST[who]]); expect(w.t.box).toBe(DRAFT);
+      w.close();
+    }
+  });
+
+  describe('typed into an empty box when the registry stops it', () => {
+    /** Typed, and left there unsubmitted, `at` the Enter that was not pressed. */
+    async function left(at: 'enter' | 'enter-again', change: (w: TargetWorld) => void = (w) => { w.name(uuidOf(99)); }) {
+      const { w, p } = await promptPlanned(who); const own = w.uuid(); const since = w.now();
+      inWindow(w, at, () => { change(w); });
+      await w.act(p);
+      expect(keysOf(w)).toBe(at === 'enter' ? 'line' : 'line,Enter'); expect([w.t.box, w.t.sent]).toEqual([FIRST[who], []]);
+      expect(stored(w)).toEqual({ since, write: 'begun' }); expect(w.logs.join('\n')).toContain('the first prompt waits, typed and not submitted: ');
+      w.t.keys.length = 0; w.logs.length = 0;
+      return { w, own, since };
+    }
+    const said = (w: TargetWorld): number => w.logs.filter((l) => l.includes('the first prompt')).length;
+
+    it.each(NAMED)('it stays there while the registry %s, and no key is pressed', async (_n, change) => {
+      for (const at of ['enter', 'enter-again'] as const) {
+        const { w, since } = await left(at, change);
+        await w.act(w.plan()); w.wait(PERIOD); await w.act(w.plan());
+        expect(w.t.keys).toEqual([]); expect(w.t.box).toBe(FIRST[who]); expect(stored(w)).toEqual({ since, write: 'begun' }); expect(said(w)).toBe(0);
+        w.close();
+      }
+    });
+    it.each(PROCESSES)('and is submitted, never typed again, once it names the conversation again: by %s', async (_n, fresh) => {
+      for (const at of ['enter', 'enter-again'] as const) {
+        const { w, own } = await left(at); if (fresh) await w.reopen();
+        w.name(own); await w.go(PERIOD);
+        expect(keysOf(w)).toBe('Enter'); expect(typedFirst(w, who)).toBe(1); expect(w.t.sent).toEqual([FIRST[who]]); expect(stored(w)).toEqual({ since: null, write: 'sent' });
+        w.close();
+      }
+    });
+    it('the later try asks every question again, before its second Enter too', async () => {
+      const { w, own, since } = await left('enter'); w.name(own); w.wait(PERIOD); const again = w.plan();
+      expect(again.map((a) => a.act.kind)).toContain('first-prompt');
+      w.t.swallow = 1; w.t.at = (what, key) => { if (what === 'key' && key === 'Enter') { w.t.at = null; w.unregister('gone'); } };
+      await w.act(again); expect(keysOf(w)).toBe('Enter'); expect([w.t.sent, w.t.box]).toEqual([[], FIRST[who]]); expect(stored(w)).toEqual({ since, write: 'begun' });
+      w.name(own); await w.go(PERIOD); expect(w.t.sent).toEqual([FIRST[who]]); expect(typedFirst(w, who)).toBe(1);
+      w.close();
+    });
+    it.each<[string, (w: TargetWorld) => void]>([
+      ['renewal is switched off and on again', (w) => { w.flip('off'); w.flip('live'); }], ['another conversation starts', (w) => { w.begin(); }],
+    ])('the later try presses nothing when %s', async (_n, change) => {
+      const { w, own } = await left('enter'); w.name(own); w.wait(PERIOD); const again = w.plan();
+      inWindow(w, 'queue', () => { change(w); });
+      await w.act(again); expect(w.t.keys).toEqual([]); expect(w.t.sent).toEqual([]); expect(w.gen().promptWaitsSince).toBeNull();
+      w.close();
+    });
+    it.each(PROCESSES)('anything else in the box ends it: no key, said once, no second copy and no reminder, by %s', async (_n, fresh) => {
+      for (const box of [`${FIRST[who]} and mine`, `mine ${FIRST[who]}`, FIRST[who].slice(0, -1), DRAFT, '']) {
+        const { w, own } = await left('enter'); w.t.box = box; if (fresh) await w.reopen();
+        w.name(own); await w.go(5 * PERIOD);
+        expect(w.t.keys).toEqual([]); expect([w.t.box, w.t.sent]).toEqual([box, []]); expect(typedFirst(w, who)).toBe(1); expect(w.t.lines).toHaveLength(1);
+        expect(w.logs.filter((l) => l.includes('the first prompt was typed before and could not be submitted ('))).toHaveLength(1); expect(stored(w).since).toBeNull();
+        w.close();
+      }
+    });
+    it('a box that cannot be read, or a turn that runs, leaves it waiting, with no key and no line', async () => {
+      const { w, own, since } = await left('enter'); w.name(own);
+      w.t.look = () => null; await w.go(PERIOD); w.t.look = null; w.t.running = true; await w.go(PERIOD); w.t.running = false;
+      expect(w.t.keys).toEqual([]); expect(said(w)).toBe(0); expect(stored(w)).toEqual({ since, write: 'begun' });
+      await w.go(PERIOD); expect(w.t.sent).toEqual([FIRST[who]]); expect(typedFirst(w, who)).toBe(1);
+      w.close();
+    });
+    it('a wait that cannot be written is a failure, and the prompt is not typed again', async () => {
+      const { w, p } = await promptPlanned(who); const own = w.uuid();
+      vi.spyOn(w.s, 'holdFirstPrompt').mockReturnValue({ changed: false });
+      inWindow(w, 'enter', () => { w.name(uuidOf(99)); });
+      const r = await w.act(p); expect([r.failed, r.skipped]).toEqual([1, 0]); expect(w.logs.join('\n')).toContain("the first prompt's wait could not be written, and it was typed and not submitted (");
+      w.name(own); await w.go(4 * PERIOD); expect(typedFirst(w, who)).toBe(1); expect(w.t.sent).toEqual([]);
+      w.close();
+    });
+  });
+
   it('the reminder of an unread card stops the same way', async () => {
     const { w, p } = await promptPlanned(who); await w.act(p); w.t.keys.length = 0; w.t.lines.length = 0; w.t.sent.length = 0;
     let due: readonly PlannedAct[] = [];
@@ -206,7 +315,7 @@ describe('what the lane itself plans, by its own steps', () => {
 
 describe('the lines of a conversation at work', () => {
   /** The session in `state`, its card read and a compaction stored, and that act planned for it as it stands. */
-  async function atWork(who: Who, state: 'probing' | 'active', act: RenewalAct, role: FleetRole = who): Promise<{ w: TargetWorld; p: PlannedAct[] }> {
+  async function atWork(who: Who, state: 'probing' | 'active' | 'checkpointed', act: RenewalAct, role: FleetRole = who): Promise<{ w: TargetWorld; p: PlannedAct[] }> {
     const { w, p } = await promptPlanned(who); await w.act(p); w.readCard();
     w.sql(`UPDATE continuity_generations SET state = '${state}', probeRounds = 1 WHERE state = 'carded'`);
     w.t.keys.length = 0; w.t.lines.length = 0; w.t.sent.length = 0;
@@ -215,6 +324,17 @@ describe('the lines of a conversation at work', () => {
       meant: plannedFor(g, w.s.renewalScopeMark(), w.s.designationRead()) };
     return { w, p: [{ target, act }] };
   }
+  describe.each(['coordinator', 'overlord'] as const)('the handover request of the %s, before it is queued', (who) => {
+    const asked = (w: TargetWorld): number => (w.s.db.prepare("SELECT count(*) AS n FROM mail WHERE subject = 'handover'").get() as { n: number }).n;
+    it.each(NAMED)('is not queued when the registry %s, and says so once', async (_n, change) => {
+      const { w, p } = await atWork(who, 'checkpointed', { kind: 'ask-handover' } as RenewalAct); change(w);
+      const r = await w.act(p); expect([asked(w), r.skipped, r.failed]).toEqual([0, 1, 0]); expect(w.logs.filter((l) => l.includes('the handover mail was not queued: '))).toHaveLength(1);
+      w.close();
+    });
+    it('control: nothing changed, and it is queued once', async () => {
+      const { w, p } = await atWork(who, 'checkpointed', { kind: 'ask-handover' } as RenewalAct); await w.act(p); expect(asked(w)).toBe(1); w.close();
+    });
+  });
   // A coordinator has no carry-on line, so that one is asked for as a worker's.
   const LINES: [string, Who, 'probing' | 'active', RenewalAct, FleetRole?][] = [
     ['the second round\'s reminder', 'coordinator', 'probing', { kind: 'renudge-card' }],
@@ -227,6 +347,16 @@ describe('the lines of a conversation at work', () => {
       const { w, p } = await atWork(who, state, act, role); w.report({ source: 'compact', uuid: uuidOf(2) });
       await w.act(p); expect(w.t.sent).toHaveLength(1);
       w.close();
+    });
+    describe.each(MOMENTS)('the registry, read again at "%s"', (at, keys, enters) => {
+      it.each(NAMED)('no key follows when it %s, the draft is given back and it is not tried again', async (_n, change) => {
+        const { w, p } = await atWork(who, state, act, role); w.t.box = DRAFT; const own = w.uuid();
+        inWindow(w, at, () => { change(w); });
+        await w.act(p); expect(keysOf(w)).toMatch(keys); expect(w.t.keys.filter((k) => k === 'Enter')).toHaveLength(enters);
+        expect([w.t.box, w.t.stash, w.t.sent]).toEqual([DRAFT, null, []]); expect(stored(w).since).toBeNull();
+        w.name(own); await w.go(PERIOD); expect(w.t.sent.filter((l) => l !== FIRST[who as 'coordinator'])).toEqual([]);
+        w.close();
+      });
     });
     it.each<[string, (w: TargetWorld) => void]>([
       ['the state moves on', (w) => { w.sql("UPDATE continuity_generations SET state = 'degraded' WHERE state <> 'ended'"); }],
@@ -270,6 +400,11 @@ describe('the designation\'s own start', () => {
     const host = recordFirstPrompts({ deliver: async (_id, _p, before, still) => { asked.push(before?.() ?? 'no question', still?.('enter') ?? 'no question'); return { kind: 'refused', reason: 'target-moved' }; } }, () => 0).host;
     await host.deliver('overlord-quiet-otter', 'overlord-first-prompt', () => 'go', () => 'stop'); expect(asked).toEqual(['go', 'stop']);
   });
+  it('and what the sender asks beside each look, with whether the line is only to be finished', async () => {
+    const more = { besideLook: async () => undefined, finish: true } as const; let got: unknown;
+    const host = recordFirstPrompts({ deliver: async (_id, _p, _b, _s, m) => { got = m; return { kind: 'refused', reason: 'target-moved' }; } }, () => 0).host;
+    await host.deliver('overlord-quiet-otter', 'overlord-first-prompt', undefined, undefined, more); expect(got).toBe(more);
+  });
   it('an unread designation never equals itself', () => {
     expect(ownStartStands({ kind: 'unmeasured', why: 'x' }, { kind: 'unmeasured', why: 'x' })).toBe(false);
     expect(designationMarkOf('coordinator', { kind: 'unmeasured', why: 'x' })).toBe('not-asked');
@@ -291,6 +426,24 @@ describe('the verdict, fact by fact', () => {
     ['no row for its start', { starts: { ok: true, rows: [] } }, 'unread'],
   ])('%s stops both kinds', (_n, f, why) => {
     expect(lineVerdict(t, 'card', { ...facts, ...f })).toMatchObject({ stands: false, why }); expect(lineVerdict(t, 'state', { ...facts, ...f })).toMatchObject({ stands: false, why });
+  });
+  it.each<[string, LineFacts['named'], object]>([
+    ['the conversation it is for', { kind: 'measured', uuid: 'u5' }, { stands: true }], ['another one', { kind: 'measured', uuid: 'u6' }, { stands: false, why: 'changed', by: 'registry' }],
+    ['no row', { kind: 'absent' }, { stands: false, why: 'unread', by: 'registry' }], ['nothing it can read', { kind: 'unmeasured', detail: 'x' }, { stands: false, why: 'unread', by: 'registry' }],
+  ])('the registry names %s', (_n, named, v) => {
+    for (const kind of ['card', 'state'] as const) expect(lineVerdict(t, kind, { ...facts, named })).toMatchObject(v);
+    // A target that changed for good is never told as the registry's stop.
+    expect(lineVerdict(t, 'card', { ...facts, named, renewal: 'off' })).not.toHaveProperty('by');
+  });
+  it('the registry\'s time limit: a read that is late, or throws, has named nothing', async () => {
+    vi.useFakeTimers();
+    try {
+      const io = (read: () => Promise<never>) => ({ io: new Proxy({}, { get: () => read }), cfg: { registryDir: '/none' } }) as unknown as Parameters<typeof registryUuidInTime>[0];
+      let out: unknown = null; void registryUuidInTime(io(() => new Promise(() => undefined)), 'lane-a-project-a').then((v) => { out = v; });
+      await vi.advanceTimersByTimeAsync(REGISTRY_READ_MS - 1); expect(out).toBeNull();
+      await vi.advanceTimersByTimeAsync(1); expect(out).toEqual({ kind: 'unmeasured', detail: 'it did not answer within 2 s' }); expect(vi.getTimerCount()).toBe(0);
+      expect(await registryUuidInTime(io(async () => { throw new Error('link dropped'); }), 'lane-a-project-a')).toEqual({ kind: 'unmeasured', detail: 'link dropped' }); expect(vi.getTimerCount()).toBe(0);
+    } finally { vi.useRealTimers(); }
   });
   it('a line at work stands on a later start the lane judged, a resume of the same conversation and a stored card read', () => {
     expect(lineVerdict(t, 'state', { ...facts, starts: start(6, 'u6'), judged: { ok: true, lastStartId: 6 } })).toEqual({ stands: true });

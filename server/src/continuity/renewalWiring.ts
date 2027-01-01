@@ -19,13 +19,39 @@ import { ccdSessionHost } from './ccdSessionHost.js';
 import type { SessionHost } from './sessionHost.js';
 import { WAKE_NOTICE_KIND, type PlannedAct } from './generationsLane.js';
 import { notify } from '../notice.js';
-import { runRenewalActs, type ActsResult, type PrecompactWrite, type RenewalActsDeps, type RenewTurns } from './renewalActs.js';
+import { namedBeside, runRenewalActs, type ActsResult, type PrecompactWrite, type RenewalActsDeps, type RenewTurns } from './renewalActs.js';
 import { drainVerdict, type DrainRead } from './renewalDrain.js';
+import type { GenRow } from './continuityStore.js';
+import { isHandoverAsk } from './renewalFeed.js';
+import { ALL_STARTS, conversationVerdict } from './renewalPreCall.js';
+import type { RegistryUuidRead } from '../coord/incarnationRebindPolicy.js';
 
 /** The actor the precompact route writes are journalled under on the box. */
 const PRECOMPACT_ACTOR = 'generations lane';
 // `onDraft: 'stash'` is written at each call: `lane-draft-never-blocks.test.ts` reads the policy off the call itself.
 const SEND_OPTS = { holdIfAutoContinueArmed: true, refuseIfTurnRunning: true } as const;
+
+/** How long one reading of the registry's conversation may take (#6002): a key or a restart waits for it, and the session's queue with them. */
+export const REGISTRY_READ_MS = 2_000;
+/** The conversation the registry names for a session now. One that throws, or has not answered in time, has not named one (#5670). */
+export async function registryUuidInTime(deps: Pick<WatcherDeps, 'io' | 'cfg'>, id: string): Promise<RegistryUuidRead> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<RegistryUuidRead>((resolve) => {
+    timer = setTimeout(() => { resolve({ kind: 'unmeasured', detail: `it did not answer within ${REGISTRY_READ_MS / 1000} s` }); }, REGISTRY_READ_MS);
+  });
+  try { return await Promise.race([registryUuidOf(deps.io, deps.cfg, id), late]); }
+  catch (e) { return { kind: 'unmeasured', detail: e instanceof Error ? e.message : String(e) }; }
+  finally { clearTimeout(timer); }
+}
+
+/** #6002: the sender's two questions for one due mail, when it is the renewal's own handover ask, else none: does the registry still name
+ *  the conversation of the generation that asked? `g` is that session's live generation. Every other mail is sent as it was. */
+export function handoverQuestionOf(deps: Pick<WatcherDeps, 'io' | 'cfg'>, coord: Pick<WatcherCoordPort, 'startsOf'>, g: GenRow | undefined,
+  origin: { readonly fromId: string; readonly subject: string } | null): { readonly besideLook: () => Promise<void>; readonly stillMeant: () => 'go' | 'stop' } | null {
+  const beside = g === undefined || !isHandoverAsk(g.state, origin) ? undefined : namedBeside((id) => registryUuidInTime(deps, id), g.sessionId);
+  return g === undefined || beside === undefined ? null
+    : { besideLook: beside.besideLook, stillMeant: () => (conversationVerdict(coord.startsOf(g.sessionId, ALL_STARTS), g.startId, beside.named()).go ? 'go' : 'stop') };
+}
 
 export interface RenewalWiring {
   readonly canRenew: boolean;
@@ -47,8 +73,9 @@ export function renewalHostOf(
     runCcd: deps.runCcd, fleetState: deps.fleetState,
     // One `sendPrompt` per row the port can name (`RenewalPrompt` has five: the three first lines, D-9704's carry-on line and
     // the continue nudge), each typed by reference to the list.
-    send: (id, key, beforeTyping, stillMeant) => {
-      const hook = { ...(beforeTyping === undefined ? {} : { beforeTyping }), ...(stillMeant === undefined ? {} : { stillMeant }) };
+    send: (id, key, beforeTyping, stillMeant, more) => {
+      const hook = { ...(beforeTyping === undefined ? {} : { beforeTyping }), ...(stillMeant === undefined ? {} : { stillMeant }),
+        ...(more?.besideLook === undefined ? {} : { besideLook: more.besideLook }), ...(more?.finish === undefined ? {} : { resumeIfOwn: 'whole' as const }) };
       switch (key) {
         case 'overlord-first-prompt':
           return sendPrompt({ tmux: deps.tmux, queue: deps.queue }, id, INJECTED_PROMPTS['overlord-first-prompt'].text, { onDraft: 'stash', ...SEND_OPTS, ...hook });
@@ -122,8 +149,7 @@ export function renewalActsOf(
     run: (planned) => runRenewalActs({
       coord, host, now, log: (line) => console.warn(line), memo,
       routePrecompact, beforeRenew, designationPrompted, turns, notice: wakeNoticeOf(deps, coord), sessionVerdict: (id) => deps.tmux.sessionVerdict(id),
-      // #5670: a registry read that throws has not named a conversation.
-      registryUuid: (id) => registryUuidOf(deps.io, deps.cfg, id).catch((e: unknown) => ({ kind: 'unmeasured' as const, detail: e instanceof Error ? e.message : String(e) })),
+      registryUuid: (id) => registryUuidInTime(deps, id),
       mail: (toId, subject, body) => queueSystemMail(coord, null, { fromId: 'operator', toId, runId: null, kind: 'status', subject, body }).queued,
     }, planned),
     retract: async (ids) => {

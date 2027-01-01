@@ -204,7 +204,7 @@ import type { GenerationHeadroom } from '../../shared/sessionGeneration.js';
 import type { GenerationLaneSample } from './continuity/fleetGeneration.js';
 import { iso } from './continuity/card.js';
 import { hibernatedReadingOf, renewalHoldsMail } from './continuity/renewalFeed.js';
-import { renewalActsOf } from './continuity/renewalWiring.js';
+import { handoverQuestionOf, renewalActsOf } from './continuity/renewalWiring.js';
 import { runOverlordAttempt, runOverlordStartPass, type OverlordLanePort } from './continuity/renewalActs.js';
 import { renewalReadingsOf } from './continuity/renewalReadingsWiring.js';
 import { runTimersLane, timerListingOf } from './continuity/timerLane.js';
@@ -8962,7 +8962,7 @@ export class FleetWatcher {
     // The renewal act's hold (Overlord W1a): each session's live generation by its `state` column, read once a sweep (a
     // failed read holds nothing, as before the act existed); `renewalHoldsMail` decides, before any attempt is counted.
     const gens = store.liveGenerations();
-    const genState = new Map(gens.ok ? gens.rows.map((g) => [g.sessionId, g.state]) : []);
+    const genOf = new Map(gens.ok ? gens.rows.map((g) => [g.sessionId, g]) : []);
     // D-792's ONE WRITER. Every ordinary gate below calls this and then
     // `continue`s; nothing reads it back. It records WHAT refused the row and
     // for how long, and changes nothing about whether, when or how often the
@@ -8989,7 +8989,7 @@ export class FleetWatcher {
       // and never leaves a session claimed across sweeps.
       this.mailInFlight.add(d.toId);
       try {
-        if (genState.has(d.toId) && renewalHoldsMail(genState.get(d.toId), store.mailOrigin(d.mailId))) { gated(d, 'renewing'); continue; }
+        if (genOf.has(d.toId) && renewalHoldsMail(genOf.get(d.toId)?.state, store.mailOrigin(d.mailId))) { gated(d, 'renewing'); continue; }
         // The recipient's registry record, looked up once and gated on below
         // (the registry ladder); found here, before the cooldown, only because
         // the pace reads its `.child` mark. A lookup, not a gate.
@@ -9396,6 +9396,7 @@ export class FleetWatcher {
             continue;
           }
         }
+        const handover = handoverQuestionOf(this.deps, store, genOf.get(d.toId), origin);
         // `refuseIfTurnRunning` only when the live word that delivered is not
         // `idle` (worker stall watch §4.1). It is a tripwire for a build where
         // `shell` stopped meaning idle: the last 8 captured rows showing
@@ -9403,7 +9404,7 @@ export class FleetWatcher {
         // where the line wraps, and on a `--remote-control` pane, which never
         // renders it.
         const res = await sendPrompt({ tmux: this.deps.tmux, queue: this.deps.queue }, d.toId, mailNudgeOf(d.toId, origin, sweepDesignationOf(designation), now, toOverlord).line,
-          { onDraft: 'stash', ...nudge.rule, ownStrandedClear: store.strandedClear(d.toId), holdIfAutoContinueArmed: true,
+          { onDraft: 'stash', ...nudge.rule, ...handover, ownStrandedClear: store.strandedClear(d.toId), holdIfAutoContinueArmed: true,
             refuseIfTurnRunning: turn.via !== 'idle' });
         if (res.ok) {
           this.mailCooldown.set(d.toId, now);
@@ -9426,6 +9427,9 @@ export class FleetWatcher {
           }
           continue;
         }
+        // #6002: the session runs another conversation than the one the handover was asked of, or nobody could say. The row stays queued
+        // as it was, no attempt counted, and the next sweep asks again.
+        if (handover !== null && res.error === 'target-moved') { gated(d, 'renewing'); continue; }
         await this.actOnSendFailure(store, d, res.error, now, gated, sessionProjects, projects);
       } finally {
         this.mailInFlight.delete(d.toId);

@@ -95,6 +95,9 @@ export type SendResult =
         // `stop` answers it too, just before the first character; a draft this call stashed is given back. `stillMeant`'s `stop`
         // (#6002) answers it at any of its moments, so there it may also mean typed and not submitted: that caller knows which.
         | 'target-moved';
+      /** #6002: on `target-moved` alone: our text was typed, and this call then cleared it, the whole box proven ours, and no Enter took
+       *  it. So nothing of it is in the box. Absent, a text that was typed may still be there. */
+      takenBack?: true;
       /** #5670: on `type-failed`, and only for a caller that gave `beforeTyping`: where the typing stopped, and why. */
       typeStop?: TypeStop;
       draft?: string;
@@ -1415,8 +1418,9 @@ interface HeldStash { text: string; turnWasRunning: boolean }
 
 /** D-6010. What one `sendPrompt` call did on the stash path, for `giveBackStash`: the draft it may have stashed
  *  (set just before its `C-s`), and the lines tmux confirmed it wrote into the box after that read empty (#6005): a line that failed,
- *  or whose answer never came, is not among them, whatever the box shows. `givenBack`: the draft was read back in the box, whole. */
-interface StashCarry { held: HeldStash | null; typed: readonly string[]; givenBack: boolean }
+ *  or whose answer never came, is not among them, whatever the box shows. `givenBack`: the draft was read back in the box, whole.
+ *  `takenBack`: our own text was cleared from it. */
+interface StashCarry { held: HeldStash | null; typed: readonly string[]; givenBack: boolean; takenBack: boolean }
 
 /**
  * D-5911, spec §2.1 steps 2 to 4. Guard on a held stash, press `C-s` once, and verify the box emptied. Called only
@@ -1606,6 +1610,7 @@ async function giveBackStash(
     if (carry.typed.length === 0 || !holdsWhole(fresh, carry.typed, 'unproven')) return strand('the box holds text this send cannot prove its own');
     const cleared = await clearBox(d, id, sleep, { from: fresh, presses: 2 * visualRows(carry.typed, paneWidth(fresh)) + CLEAR_EXTRA_PRESSES, settleMs: CLEAR_OWN_POLL_MS, budgetMs: CLEAR_OWN_BUDGET_MS });
     if (cleared.state !== 'cleared') return withoutBoxClaims(strand(`our text did not clear: ${cleared.state}`));
+    carry.takenBack = true;
   }
   // From here the box holds nothing of ours, so `enter-ignored`'s claim that it does is no longer true.
   const gone: SendResult = !res.ok && res.error === 'enter-ignored' ? { ...res, error: 'enter-ignored-restored' } : res;
@@ -1751,7 +1756,11 @@ export function sendPrompt(
            *  call's steps: the first key pressed on a box that holds a draft, the first character, and every Enter. `stop`, or a
            *  throw, returns `target-moved`: before the first character nothing was typed, after it the text was not submitted by
            *  the Enter it stopped. The caller knows which moment it answered. */
-          stillMeant?: (at: SendMoment) => 'go' | 'stop' } = {},
+          stillMeant?: (at: SendMoment) => 'go' | 'stop';
+          /** #6002: what `stillMeant` must know and can only wait for. Asked as the session's queue takes the line up, and started with
+           *  every look one of this call's keys can follow, never before it. Both are waited for, then `stillMeant` is asked, and nothing
+           *  is awaited between that and the key. A throw counts as `stop`. With it every Enter takes a look of its own. */
+          besideLook?: () => Promise<void> } = {},
 ): Promise<SendResult> {
   const left = leftBy(d.queue);
   const sleep = d.sleep ?? defaultSleep;
@@ -1770,13 +1779,20 @@ export function sendPrompt(
   const parts = composed.split('\n');
   const needle = (parts.find((p) => p.trim().length > 0) ?? '').trim().slice(0, ECHO_NEEDLE);
   // D-6010: the body is one attempt; a failure after its `C-s` is handed to `giveBackStash` before the slot frees.
+  let told = true;
+  const ask = async (): Promise<void> => {
+    try { await opts.besideLook?.(); told = true; } catch { told = false; }
+  };
   /** #6002: is the text still meant for this session? A caller whose own reading throws has not said so. */
   const moved = (at: SendMoment): boolean => {
-    try { return opts.stillMeant?.(at) === 'stop'; } catch { return true; }
+    try { return !told || opts.stillMeant?.(at) === 'stop'; } catch { return true; }
   };
+  /** One look, the caller's question started with it. The stash and the clears look through it too, as typing follows their last one. */
+  const look = async (): Promise<string | null> => (opts.besideLook === undefined ? d.tmux.captureAnsi(id) : (await Promise.all([d.tmux.captureAnsi(id), ask()]))[0]);
+  const asking: SendDeps = opts.besideLook === undefined ? d : { ...d, tmux: Object.assign(Object.create(d.tmux) as Tmux, { captureAnsi: look }) };
   const TARGET_MOVED = { ok: false, error: 'target-moved' } as const;
   const attempt = async (carry: StashCarry): Promise<SendResult> => {
-    const pane = await d.tmux.captureAnsi(id);
+    const pane = await look();
     if (pane === null) return { ok: false, error: 'not-alive' };
 
     const plain = stripSgr(pane);
@@ -1849,13 +1865,13 @@ export function sendPrompt(
     let echoLook: string | null | undefined;
     const own: OwnText = {
       holds: (now) => holdsWhole(now, parts, provenance),
-      gate: async (again, look = again ? undefined : echoLook) => {
-        let now = look === undefined ? await d.tmux.captureAnsi(id) : look;
+      gate: async (again, taken = again ? undefined : echoLook) => {
+        let now = taken === undefined || opts.besideLook !== undefined ? await look() : taken;
         // Our own typing may still be being drawn, so before the first Enter of a text this call typed it is looked at again, as long
         // as the echo check waits at least. A text found in the box was drawn already, and a second Enter goes by one look alone.
-        for (let look = 1; !again && provenance !== 'unproven' && look < ECHO_TRIES && (now === null || !own.holds(now)); look++) {
+        for (let looks = 1; !again && provenance !== 'unproven' && looks < ECHO_TRIES && (now === null || !own.holds(now)); looks++) {
           await sleep(ECHO_POLL_MS);
-          now = await d.tmux.captureAnsi(id);
+          now = await look();
         }
         if (now !== null && own.holds(now)) {
           if (moved(again ? 'enter-again' : 'enter')) return { press: false, refused: TARGET_MOVED };
@@ -1952,7 +1968,7 @@ export function sendPrompt(
       // ```ccrc-mail fence gets no clear of its own: no string tells our chip from
       // a person's, so it takes that same fork (wave 266).
       if (opts.ownStrandedClear === true && isStrandedClear(pane)) {
-        const cleared = await clearBox(d, id, sleep, { from: pane, presses: REPLACE_MAX_PRESSES, settleMs: CLEAR_POLL_MS, budgetMs: CLEAR_BUDGET_MS });
+        const cleared = await clearBox(asking, id, sleep, { from: pane, presses: REPLACE_MAX_PRESSES, settleMs: CLEAR_POLL_MS, budgetMs: CLEAR_BUDGET_MS });
         if (cleared.state === 'dead') return { ok: false, error: 'not-alive' };
         if (cleared.state === 'menu') return { ok: false, error: 'dialog-open' };
         // A clear whose own reads went blind cannot claim either outcome; the
@@ -1966,7 +1982,7 @@ export function sendPrompt(
         // D-5911, spec §2.1: after every proof rung above, so our own text is still resumed or cleared, and after
         // the auto-continue hold, `turn-running` and the menu check at the top, so `C-s` is never pressed on an
         // armed pane, a running turn the caller refuses, or a menu.
-        const stashed = await stashDraft(d, id, sleep, pane, turnRunning(armWindow), carry);
+        const stashed = await stashDraft(asking, id, sleep, pane, turnRunning(armWindow), carry);
         if ('refused' in stashed) return stashed.refused;
         provenance = 'cleared-by-us';
       } else if (onDraft === 'refuse') {
@@ -1983,7 +1999,7 @@ export function sendPrompt(
         // draft that had a line break in it. draftOf sees the box's first row only, so
         // the draft's size is unknown: every press is paid for with a look, bounded
         // by the clear's budget.
-        const cleared = await clearBox(d, id, sleep, { from: pane, presses: REPLACE_MAX_PRESSES, settleMs: CLEAR_POLL_MS, budgetMs: CLEAR_BUDGET_MS });
+        const cleared = await clearBox(asking, id, sleep, { from: pane, presses: REPLACE_MAX_PRESSES, settleMs: CLEAR_POLL_MS, budgetMs: CLEAR_BUDGET_MS });
         if (cleared.state === 'dead') return { ok: false, error: 'not-alive' };
         // A menu that opened while we were clearing owns the keyboard exactly as
         // one that was up before we started does, and gets the same answer.
@@ -2267,14 +2283,15 @@ export function sendPrompt(
     return submit(stillStartsWith(needle));
   };
   return d.queue.run(id, async (): Promise<SendResult> => {
+    if (opts.besideLook !== undefined) await ask();
     if (opts.recheck?.() === 'stop' || moved('queue')) return TARGET_MOVED;
-    const carry: StashCarry = { held: null, typed: [], givenBack: false };
+    const carry: StashCarry = { held: null, typed: [], givenBack: false, takenBack: false };
     const before = left.get(id);
     const tried = await attempt(carry);
     const res = tried.ok || carry.held === null ? tried : await giveBackStash(d, id, sleep, carry, tried);
     // What an earlier send left was saved, and is in the box again as it was.
     if (before !== undefined && !left.has(id) && (carry.givenBack || (res.ok && res.draftRestore === 'restored'))) left.set(id, before);
-    return res;
+    return !res.ok && res.error === 'target-moved' && carry.takenBack ? { ...res, takenBack: true } : res;
   });
 }
 

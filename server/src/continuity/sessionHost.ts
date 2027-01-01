@@ -37,8 +37,8 @@ export interface SessionHost {
   /** Type the one line that starts the fresh conversation's first turn: a row of `INJECTED_PROMPTS`, by its key. `beforeTyping`
    *  (#5670) is asked just before its first character, and `stop` types nothing; never asked, nothing was typed. `stillMeant`
    *  (#6002) is asked as the session's queue takes the line up and right before every key that types, saves a draft or submits;
-   *  after `stop` the line goes no further, and the answer is `refused` with `target-moved`. */
-  deliver(sessionId: string, prompt: RenewalPrompt, beforeTyping?: BeforeTyping, stillMeant?: StillMeant): Promise<DeliverResult>;
+   *  after `stop` the line goes no further, and the answer is `refused` with `target-moved`. `more`: `DeliverMore`. */
+  deliver(sessionId: string, prompt: RenewalPrompt, beforeTyping?: BeforeTyping, stillMeant?: StillMeant, more?: DeliverMore): Promise<DeliverResult>;
   /** The session's context, from a fresh usage sidecar; a stale or missing one is unmeasured. */
   contextUsage(sessionId: string): Promise<Reading<{ readonly tokens: number; readonly window: number }>>;
   /** The second half of the receipt: the newest fresh conversation's start (`startup`) reported since a start id, under a
@@ -65,12 +65,17 @@ export type RenewKind = RenewResult['kind'];
 export type BeforeTyping = () => 'go' | 'stop';
 /** Is the line still meant for what it was planned for, at this moment (#6002)? */
 export type StillMeant = (at: LineMoment) => 'go' | 'stop';
+/** `besideLook` (#6002): what `stillMeant` must know and can only wait for, asked with every look at the pane that a key can follow; the
+ *  caller keeps what it read. `finish`: this line was typed before and left in the box, so nothing is typed now, and Enter is pressed only
+ *  where the whole box is exactly it. */
+export interface DeliverMore { readonly besideLook?: () => Promise<void>; readonly finish?: true }
 
 /** `deliver`'s answers: typed, refused by the pane (a dialog, a draft, a session not alive), or no answer. `typeStop` (#5670): the
- *  typing began and stopped, where and why; given only to a caller that gave `beforeTyping`. */
+ *  typing began and stopped, where and why; given only to a caller that gave `beforeTyping`. `takenBack` (#6002): the line was typed and
+ *  then cleared again, unsent, so nothing of it is left in the box. */
 export type DeliverResult =
   | { readonly kind: 'sent' }
-  | { readonly kind: 'refused'; readonly reason: string; readonly typeStop?: TypeStop }
+  | { readonly kind: 'refused'; readonly reason: string; readonly typeStop?: TypeStop; readonly takenBack?: true }
   | { readonly kind: 'unreachable'; readonly detail: string };
 
 /** `receipt`'s answers: a start reported since the id (the newest one), none yet, or the starts could not be read. */

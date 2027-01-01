@@ -3,7 +3,7 @@
 // the next pass, in this process or in a new one, submits no partial line, clears nothing, marks no unsent mail delivered, and both
 // texts stay byte for byte. No lane's own policy moves: attempts, gates and the once-per-compaction rule are as they were.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdirSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { Bus } from '../src/bus.js';
 import { configDirFor } from '../src/config.js';
@@ -57,7 +57,7 @@ async function world() {
   const run: Runner = async (cmd, args) => (args[0] === 'list-panes' ? { ...tmux(0), stdout: `${PID}\n` } : t.run(cmd, args));
   const cfg = configDirFor(testDeps(home).cfg, 'claude')!;
   const db = path.join(home, '.ccrc', 'coord.db');
-  const w = { t, idleSince: T_NOTICE, coord: null as unknown as CoordStore, watcher: null as unknown as FleetWatcher };
+  const w = { t, reg: path.join(home, '.cc-sessions'), turn: null as (() => void) | null, idleSince: T_NOTICE, coord: null as unknown as CoordStore, watcher: null as unknown as FleetWatcher };
   const put = (file: string, text: string): void => { mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, text); };
   /** The session's files as they read at this moment: idle and quiet for more than a minute. */
   const idle = (): void => {
@@ -76,7 +76,8 @@ async function world() {
   const boot = async (): Promise<void> => {
     w.coord = new CoordStore(openCoordDb(db));
     const notifyLog = new NotifyLog(path.join(home, '.ccrc', 'notify.json')); await notifyLog.load();
-    const deps = { ...testDeps(home, run), coord: w.coord, notifyLog, viewers: { isVisible: () => false } } as unknown as Deps;
+    const own = testDeps(home, run); const queue = { run: <T>(id: string, fn: () => Promise<T>): Promise<T> => own.queue.run(id, () => { w.turn?.(); return fn(); }) };
+    const deps = { ...own, queue, coord: w.coord, notifyLog, viewers: { isVisible: () => false } } as unknown as Deps;
     w.watcher = quietAtTestEnd(new FleetWatcher(withFakeClock(deps), new Bus(), 2000, path.join(home, 'state-cache.json')));
     const box = t.look; t.look = () => null; await w.watcher.tick(); t.look = box;
   };
@@ -160,5 +161,51 @@ describe.each(MAILS)('$name, controls of the resume', (lane) => {
   it('delivered already: the replay over a partial line and a saved draft types nothing', async () => {
     const w = await world(); lane.start(w); await lane.pass(w); w.t.box = lane.line.slice(0, 8); w.t.stash = DRAFT; const keys = [...w.t.keys];
     w.later(MAIL_REPLAY_MS + 60_000); await lane.pass(w); expect(w.t.keys).toEqual(keys); expect([w.t.box, w.t.stash]).toEqual([lane.line.slice(0, 8), DRAFT]);
+  });
+});
+
+describe('the renewal\'s own request for a handover is for the conversation it was asked of (#6002)', () => {
+  const ASK = mailLane('the handover request', renderMailNudge(ID), 'operator', 'handover', 'delivered');
+  /** The session's generation in `state`, minted from a start of the conversation the registry names. */
+  const renewing = (w: World, state: string): void => {
+    const st = w.coord.insertStart({ sessionId: ID, reportId: 'r-gen', uuid: UUID, source: 'startup', model: null, rowIncarnation: null, reportedAt: 1, receivedAt: 1 });
+    if (!st.ok) throw new Error('start');
+    w.coord.db.prepare('INSERT INTO continuity_generations (identity, sessionId, role, term, n, state, walk, enteredAt, resumed, startId, startReportedAt, observed, mintedObservedMs) '
+      + "VALUES (?, ?, 'coordinator', 1, 1, ?, ?, 1, 0, ?, 1, ?, 0)").run(ID, ID, state, state === 'active' ? null : 'live', st.id, JSON.stringify({ ms: 0, mono: 0, proc: 'p' }));
+  };
+  const MOMENTS: [string, (w: World, then: () => void) => void, string[]][] = [
+    ['as the queue takes it', (w, then) => { w.turn = () => { w.turn = null; then(); }; }, []],
+    ['before its first key', (w, then) => { w.t.at = (what) => { if (what === 'look') { w.t.at = null; then(); } }; }, []],
+    ['before its first character', (w, then) => { w.t.at = (_what, k) => { if (k === 'C-s') { w.t.at = null; then(); } }; }, ['C-s', 'C-s']],
+    ['before its Enter', (w, then) => { w.t.at = (_what, k) => { if (k.length > 8) { w.t.at = null; then(); } }; }, ['C-s', 'line', 'C-u', 'C-s']],
+    ['before its second Enter', (w, then) => { w.t.swallow = 1; w.t.at = (_what, k) => { if (k === 'Enter') { w.t.at = null; then(); } }; }, ['C-s', 'line', 'Enter', 'C-u', 'C-s']],
+  ];
+  const keys = (t: Terminal): string[] => t.keys.map((k) => (k.length > 8 ? 'line' : k));
+  const uuidFile = (w: World): string => path.join(w.reg, `${ID}.uuid`);
+  const CHANGES: [string, (w: World) => void][] = [
+    ['names another conversation', (w) => { writeFileSync(uuidFile(w), 'b'.repeat(36)); }], ['has no row for it', (w) => { rmSync(uuidFile(w)); }],
+    ['cannot be read', (w) => { rmSync(uuidFile(w)); mkdirSync(uuidFile(w)); }],
+  ];
+  describe.each(MOMENTS)('%s', (_when, at, left) => {
+    it.each(CHANGES)('the registry %s: no further key, the draft is back, the mail stays queued with no attempt counted, and is delivered once later', async (_n, change) => {
+      for (const state of ['draining', 'checkpointed']) {
+        const w = await world(); renewing(w, state); ASK.start(w); w.t.box = DRAFT; let hit = false;
+        at(w, () => { hit = true; change(w); });
+        await ASK.pass(w);
+        expect(hit).toBe(true); expect(keys(w.t)).toEqual(left); expect([w.t.box, w.t.stash, w.t.sent]).toEqual([DRAFT, null, []]);
+        expect(ASK.row(w)).toMatchObject({ state: 'queued', attempts: 0 }); expect(w.coord.db.prepare('SELECT lastGate FROM mail_deliveries').get()).toMatchObject({ lastGate: 'renewing' });
+        rmSync(uuidFile(w), { recursive: true, force: true }); w.t.swallow = 0; w.later(600_000); await ASK.pass(w);
+        expect(w.t.sent).toEqual([ASK.line]); expect(w.t.box).toBe(DRAFT); expect(ASK.row(w)).toMatchObject({ state: 'delivered' });
+      }
+    });
+    it('control: nothing changed, and it is delivered', async () => {
+      const w = await world(); renewing(w, 'checkpointed'); ASK.start(w); w.t.box = DRAFT; at(w, () => undefined);
+      await ASK.pass(w); expect(w.t.sent).toEqual([ASK.line]); expect(ASK.row(w)).toMatchObject({ state: 'delivered' });
+    });
+    it.each<[string, Lane, string | null]>([['a mail of another sender', NUDGE, 'active'], ['the same subject while nothing renews', ASK, 'active'], ['a session with no generation', ASK, null]])(
+      'control: %s is not asked about the registry', async (_n, lane, state) => {
+        const w = await world(); if (state !== null) renewing(w, state); lane.start(w); w.t.box = DRAFT; at(w, () => { CHANGES[0]![1](w); });
+        await lane.pass(w); expect(w.t.sent).toEqual([lane.line]); expect(lane.row(w)).toMatchObject({ state: 'delivered' });
+      });
   });
 });

@@ -1,12 +1,16 @@
 // `sendPrompt`'s `beforeTyping` (#5670): asked once, after every check that types nothing has passed and before the first character,
 // so a caller can store that its text is about to be typed. A pane that refuses is never asked about.
 import { describe, expect, it } from 'vitest';
+import { writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { renewalActsOf, renewalHostOf } from '../src/continuity/renewalWiring.js';
 import { typedNothing } from '../src/continuity/renewalFeed.js';
 import { Tmux, type ExecResult, type Runner } from '../src/exec.js';
 import { KeyedQueue } from '../src/inject/queue.js';
 import { sendPrompt, type SendResult } from '../src/inject/send.js';
+import { localIO } from '../src/io.js';
 import { boxed } from './ccdWsHelpers.js';
+import { mkTmp } from './tmpHelpers.js';
 
 const DRAFT = 'half a thought';
 const MENU = 'Do you want to proceed?\n❯ 1. Yes\n  2. No\n\nEnter to confirm · Esc to cancel\n';
@@ -67,10 +71,12 @@ describe('sendPrompt asks beforeTyping just before the first character', () => {
     const target = { genId: 7, identity: 'lane-a-proj', sessionId: 'lane-a-proj', role: 'coordinator', n: 2, startId: 1, episode: 0,
       meant: { identity: 'lane-a-proj', term: 0, rowIncarnation: null, state: 'carded', probeRounds: 0, scopeMark: 1, designation: 'not-asked' } };
     let begun = 0;
+    // The registry names the conversation the prompt is for.
+    const registryDir = mkTmp('ccrc-before-typing-'); for (const [k, v] of [['uuid', 'u'], ['wrapper', 'lane-a'], ['workdir', registryDir]]) writeFileSync(path.join(registryDir, `lane-a-proj.${k}`), v!);
     const coord = { startsOf: () => ({ ok: true, rows: [{ id: 1, uuid: 'u', source: 'startup' }] }), renewalSwitch: () => 'live', renewalScopeMark: () => ({ ok: true, mark: 1 }),
       designationRead: () => ({ kind: 'not-designated', row: null }), generationsCursor: () => ({ ok: true, lastStartId: 1 }), cardReadOfStart: () => ({ ok: true, read: null }), beginCardWindow: () => { begun += 1; return { changed: true }; },
       liveGenerations: () => ({ ok: true, rows: [{ id: 7, identity: 'lane-a-proj', sessionId: 'lane-a-proj', term: 0, rowIncarnation: null, startId: 1, probeRounds: 0, state: 'carded', walk: 'live', promptWaitsSince: 1 }] }) };
-    const wiring = renewalActsOf({ tmux: new Tmux(run), queue: new KeyedQueue(), time: { clock: { wall: () => 0 } } } as never, coord as never, [], {} as never, async () => ({ ok: false }), null);
+    const wiring = renewalActsOf({ io: localIO, cfg: { registryDir }, tmux: new Tmux(run), queue: new KeyedQueue(), time: { clock: { wall: () => 0 } } } as never, coord as never, [], {} as never, async () => ({ ok: false }), null);
     await wiring.run([{ target, act: { kind: 'first-prompt' } }] as never);
     expect(begun).toBe(windows);
   });
@@ -101,6 +107,40 @@ describe('sendPrompt asks stillMeant at each of its steps', () => {
     expect(order.filter((k) => k === 'Enter').length).toBe(keys.filter((k) => k === 'Enter').length);
     // Asked first of all as the queue takes it up: a line stopped there does not even look at the pane.
     if (at === 'queue') expect([looks, order]).toEqual([0, []]);
+  });
+});
+
+describe('sendPrompt asks besideLook with each look that a key can follow', () => {
+  /** A pane with a draft whose first Enter puts nothing through: what was looked at, asked and pressed, in order. `slow` answers later. */
+  async function order(beside: (() => Promise<void>) | undefined, stillMeant: () => 'go' | 'stop' = () => 'go') {
+    let box = boxed(DRAFT); let held: string | null = null; const seen: string[] = []; let enters = 0;
+    const run: Runner = async (_cmd, args) => {
+      if (args[0] === 'capture-pane') seen.push('look');
+      if (args[0] === 'send-keys') {
+        const key = args.at(-1)!; seen.push(args.includes('-l') ? 'text' : key);
+        if (args.includes('-l')) box = ` › stashed ·\n${boxed(key)}`;
+        else if (key === 'C-s') { const back: string | null = held; held = back === null ? DRAFT : null; box = back === null ? ` › stashed ·\n${boxed()}` : boxed(back); }
+        else if (key === 'Enter') { enters += 1; if (enters === 2) { box = boxed(DRAFT); held = null; } }
+      }
+      return { ran: true, code: 0, stdout: args[0] === 'capture-pane' ? box : '', stderr: '' };
+    };
+    const res = await sendPrompt({ tmux: new Tmux(run), queue: new KeyedQueue(), sleep: async () => undefined }, 'lane-a', 'hello',
+      { onDraft: 'stash', stillMeant: () => { seen.push('judged'); return stillMeant(); }, ...(beside === undefined ? {} : { besideLook: () => { seen.push('asked'); return beside().then(() => { seen.push('told'); }); } }) });
+    return { res, seen };
+  }
+  it('before every key: a look, the question begun after it, both answers, the judgement, then the key with nothing between', async () => {
+    const { res, seen } = await order(() => new Promise((r) => { setImmediate(r); })); expect(res).toMatchObject({ ok: true });
+    const keys = seen.flatMap((s, i) => (['C-s', 'text', 'Enter'].includes(s) ? [i] : []));
+    expect(keys.map((i) => seen[i])).toEqual(['C-s', 'text', 'Enter', 'Enter']);
+    for (const i of keys) expect(seen.slice(i - 4, i), `key ${i}`).toEqual(['look', 'asked', 'told', 'judged']);
+    expect(seen.slice(0, 3)).toEqual(['asked', 'told', 'judged']);
+  });
+  it('a question that throws has not been answered: no key, whatever stillMeant says', async () => {
+    const { res, seen } = await order(async () => { throw new Error('link dropped'); }); expect(res).toMatchObject({ ok: false, error: 'target-moved' });
+    expect(seen).toEqual(['asked']);
+  });
+  it('and nothing of it for a caller that gives none', async () => {
+    const { res, seen } = await order(undefined); expect(res).toMatchObject({ ok: true }); expect(seen).not.toContain('asked');
   });
 });
 

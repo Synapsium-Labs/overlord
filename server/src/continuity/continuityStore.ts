@@ -301,7 +301,7 @@ export interface GenRow {
   readonly notVerifiedBy: string | null;
   /** The entry time of the failed stay (`degraded`) the walk in flight left (#5670); null outside such a walk. */
   readonly failedAt: number | null;
-  /** When this `carded` generation's first prompt was first refused with none of it typed (#5670), or null: none waits. While it waits the card's window has not begun, so `deadlineAt` is null (`holdFirstPrompt`). */
+  /** When this `carded` generation's first prompt was first held back (#5670), or null: none waits. While it waits the card's window has not begun, so `deadlineAt` is null (`holdFirstPrompt`). */
   readonly promptWaitsSince: number | null;
   /** How far this generation's first prompt got (#5670): `begun`, written before its first key; `sent`, once the sender said so; or
    *  null. As stored, so a word this build does not know is kept, and says no more than null (`renewalFeed.ts#reminderWithheld`). */
@@ -908,9 +908,11 @@ export function keepClearingDeadline(db: DatabaseSync, g: GenRow): { ok: true; d
 }
 
 /** #5670: a live `carded` generation's first prompt was refused with none of it typed, so it waits, `since` the first such refusal, and the card's window has not begun: no deadline stands, so nothing gives up on the prompt and no reader of the
- *  window calls a card read late. A write of it that had begun provably put nothing in, so that is taken back with it. */
-export function holdFirstPrompt(db: DatabaseSync, id: number, expect: GenExpect, since: number): { changed: boolean } {
-  return cardWindow(db, id, expect, 'promptWaitsSince = ?, deadlineAt = NULL, promptWrite = NULL', [since]);
+ *  window calls a card read late. A write of it that had begun provably put nothing in, so that is taken back with it.
+ *  `typed` (#6002): its text was left in the box, not submitted, and waits for its Enter. Then the write stays stored as begun, which with
+ *  a standing wait says just that, to a new server too: never typed again (`renewalFeed.ts#promptLeftInBox`). */
+export function holdFirstPrompt(db: DatabaseSync, id: number, expect: GenExpect, since: number, typed = false): { changed: boolean } {
+  return cardWindow(db, id, expect, `promptWaitsSince = ?, deadlineAt = NULL, promptWrite = ${typed ? "'begun'" : 'NULL'}`, [since]);
 }
 /** A prompt's wait ends and the window begins at the bound deadline; one that never waited keeps the deadline its mint gave it. */
 const WAIT_ENDS_SQL = 'deadlineAt = CASE WHEN promptWaitsSince IS NULL THEN deadlineAt ELSE ? END, promptWaitsSince = NULL';

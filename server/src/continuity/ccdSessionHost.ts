@@ -14,14 +14,14 @@ import type { StartsRead } from './continuityStore.js';
 import type { Reading } from './renewalDue.js';
 import { ALL_STARTS, receiptOf } from './renewalPreCall.js';
 import { refusalOf } from './renewalRefusal.js';
-import type { BeforeTyping, DeliverResult, ReceiptRead, RenewalPrompt, RenewResult, SessionHost, StillMeant } from './sessionHost.js';
+import type { BeforeTyping, DeliverMore, DeliverResult, ReceiptRead, RenewalPrompt, RenewResult, SessionHost, StillMeant } from './sessionHost.js';
 
 /** What the adapter reaches, each narrow so a test hands fakes. The server binds `send` to `sendPrompt`, `usage` to
  *  `readUsageMeasured` and `startsOf` to the store's member of that name. */
 export interface CcdSessionHostDeps {
   readonly runCcd: RunCcd;
   readonly fleetState: Pick<FleetState, 'ccdVerbs'> | undefined;
-  readonly send: (sessionId: string, prompt: RenewalPrompt, beforeTyping?: BeforeTyping, stillMeant?: StillMeant) => Promise<SendResult>;
+  readonly send: (sessionId: string, prompt: RenewalPrompt, beforeTyping?: BeforeTyping, stillMeant?: StillMeant, more?: DeliverMore) => Promise<SendResult>;
   readonly usage: (sessionId: string) => Promise<UsageRead>;
   readonly startsOf: (sessionId: string, limit: number) => StartsRead;
   readonly log?: (line: string) => void;
@@ -68,11 +68,11 @@ export function ccdSessionHost(deps: CcdSessionHostDeps): SessionHost {
     }
   }
 
-  async function deliver(sessionId: string, prompt: RenewalPrompt, beforeTyping?: BeforeTyping, stillMeant?: StillMeant): Promise<DeliverResult> {
+  async function deliver(sessionId: string, prompt: RenewalPrompt, beforeTyping?: BeforeTyping, stillMeant?: StillMeant, more?: DeliverMore): Promise<DeliverResult> {
     let r: SendResult;
-    try { r = await deps.send(sessionId, prompt, beforeTyping, stillMeant); }
+    try { r = await deps.send(sessionId, prompt, beforeTyping, stillMeant, more); }
     catch (e) { return { kind: 'unreachable', detail: messageOf(e) }; }
-    return r.ok ? { kind: 'sent' } : { kind: 'refused', reason: r.error, ...(r.typeStop === undefined ? {} : { typeStop: r.typeStop }) };
+    return r.ok ? { kind: 'sent' } : { kind: 'refused', reason: r.error, ...(r.typeStop === undefined ? {} : { typeStop: r.typeStop }), ...(r.takenBack === undefined ? {} : { takenBack: r.takenBack }) };
   }
 
   async function contextUsage(sessionId: string): Promise<Reading<{ readonly tokens: number; readonly window: number }>> {

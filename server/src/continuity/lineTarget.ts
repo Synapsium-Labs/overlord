@@ -7,10 +7,11 @@
 // (`inject/send.ts`'s `stillMeant`). Changed or not read: it stops, it is never tried again and never aimed at what came after.
 //
 // THE RAW ROWS ARE ASKED, not only the generation's row: a start and a card read are stored when they are reported, and the row
-// follows them a lane pass later.
+// follows them a lane pass later. So is the registry, last: the session can run another conversation that no start has reported yet.
 import type { GenerationState } from '../../../shared/continuity.js';
 import type { FleetRole } from '../../../shared/fleetRoles.js';
 import type { DesignationRead } from '../../../shared/overlord-designation.js';
+import type { RegistryUuidRead } from '../coord/incarnationRebindPolicy.js';
 
 /** What a line or a restart was planned for, as the pass read it. `scopeMark`: the count of the switch's changes, null when it was
  *  not read. `designation`: `designationMarkOf`'s word. */
@@ -50,7 +51,7 @@ export type LineKind = 'card' | 'state';
 export const lineKindOf = (state: GenerationState): LineKind => (state === 'carded' ? 'card' : 'state');
 
 /** One moment's readings, all of them raw. `judged`: the last start the lane has judged. `card`: a card read stored for the
- *  target's start. */
+ *  target's start. `named`: the conversation the registry names, absent where no registry is wired (a test). */
 export interface LineFacts {
   readonly row: { readonly kind: 'live'; readonly g: TargetRow } | { readonly kind: 'gone' } | { readonly kind: 'unread'; readonly detail: string };
   readonly renewal: 'live' | 'off' | 'unread';
@@ -59,8 +60,10 @@ export interface LineFacts {
   readonly starts: { readonly ok: true; readonly rows: readonly StartRead[] } | { readonly ok: false; readonly detail: string };
   readonly judged: { readonly ok: true; readonly lastStartId: number } | { readonly ok: false; readonly detail: string };
   readonly card: { readonly ok: true; readonly read: object | null } | { readonly ok: false; readonly detail: string };
+  readonly named?: RegistryUuidRead;
 }
-export type LineVerdict = { readonly stands: true } | { readonly stands: false; readonly why: 'changed' | 'unread'; readonly detail: string };
+/** `by`: the registry alone stopped the line, and every stored row still says it stands. */
+export type LineVerdict = { readonly stands: true } | { readonly stands: false; readonly why: 'changed' | 'unread'; readonly detail: string; readonly by?: 'registry' };
 /** What the verdict needs of an act's target. */
 export interface LineTarget { readonly sessionId: string; readonly role: FleetRole; readonly startId: number; readonly meant?: PlannedFor }
 
@@ -72,11 +75,30 @@ export function unjudgedConversation(rows: readonly StartRead[], from: StartRead
   return rows.find((s) => s.id > from.id && s.id > lastJudgedId && s.source !== 'compact' && s.uuid !== from.uuid);
 }
 
+/** Is the conversation the registry names this one? The one rule for a line and for a restart. */
+export type NamedVerdict = { readonly same: true } | { readonly same: false; readonly why: 'changed' | 'unread'; readonly detail: string };
+export function namedVerdict(own: Pick<StartRead, 'uuid'>, named: RegistryUuidRead): NamedVerdict {
+  switch (named.kind) {
+    case 'measured': return named.uuid === own.uuid ? { same: true } : { same: false, why: 'changed', detail: 'the registry names another conversation' };
+    case 'absent': return { same: false, why: 'unread', detail: 'the registry has no row for the session' };
+    case 'unmeasured': return { same: false, why: 'unread', detail: `the registry's conversation could not be read (${named.detail})` };
+    default: { const never: never = named; return never; }
+  }
+}
+
 const changed = (detail: string): LineVerdict => ({ stands: false, why: 'changed', detail });
 const unread = (detail: string): LineVerdict => ({ stands: false, why: 'unread', detail });
 
-/** Does the line's target stand? Nothing it was planned without, and nothing that cannot be read now, counts as standing. */
+/** Does the line's target stand? Nothing it was planned without, and nothing that cannot be read now, counts as standing. The registry is
+ *  judged last, so a stop it is named for (`by`) says that nothing else changed. */
 export function lineVerdict(t: LineTarget, kind: LineKind, now: LineFacts): LineVerdict {
+  const stored = storedVerdict(t, kind, now);
+  const own = now.starts.ok ? now.starts.rows.find((s) => s.id === t.startId) : undefined;
+  if (!stored.stands || now.named === undefined || own === undefined) return stored;
+  const v = namedVerdict(own, now.named);
+  return v.same ? stored : { stands: false, why: v.why, detail: v.detail, by: 'registry' };
+}
+function storedVerdict(t: LineTarget, kind: LineKind, now: LineFacts): LineVerdict {
   const { meant } = t;
   if (meant === undefined || meant.scopeMark === null || meant.designation === DESIGNATION_UNREAD) return unread('what it was planned for was not read');
   if (now.row.kind === 'unread') return unread(`the generation could not be read (${now.row.detail})`);
