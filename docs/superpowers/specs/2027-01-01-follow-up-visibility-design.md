@@ -4,7 +4,7 @@
 
 ## Find the request again
 
-After a restart the operator sees a request that never reached an owner and another that reached one but received no acknowledgement. Both still need attention. Keep them in the Throne Room review and its Waiting on you list, even when the Overlord is limited to chat. Give each a short subject from existing masked data, an accessible state label and the last confirmed owner and change time, if available. When a subject is missing, use the request number. Keep private chat, evidence payloads and skipped inputs out of previews.
+After a restart the operator sees a request that never reached an owner and another that was assigned but has no recorded acknowledgement. Both still need attention. Keep them in the Throne Room review and its Waiting on you list, even when the Overlord is limited to chat. Give each a short subject from existing masked data, an accessible state label and the last confirmed owner and change time, if available. When a subject is missing, use the request number. Keep private chat, evidence payloads and skipped inputs out of previews.
 
 | Current server evidence | Presentation | Available actions |
 | --- | --- | --- |
@@ -36,7 +36,7 @@ capabilities: throne-modes
 | --- | --- | --- | --- |
 | TBD-follow-up-source | A server hold, an unanswered escalation and an unrelated fleet item with the same number | The operator opens review after a restart | Each appears once in its own source, only the escalation counts as a flag and only its existing request controls are available |
 | TBD-follow-up-unknown | A current open request requiring attention without trustworthy attribution | A legacy or incomplete read arrives | The request remains discoverable without a guessed reason, a new action or unmasked evidence |
-| TBD-follow-up-answer | An answer awaiting routing | The same request is refreshed, then escalated again in a new episode | The answer remains visible without a repeat action until superseded and the new escalation is reviewable |
+| TBD-follow-up-answer | A current verified flag | One answer succeeds but the request still needs attention, followed by reload and a new escalation | The request stays visible immediately without manual refresh or a second answer action, incomplete evidence shows Needs attention, reload restores the verified outcome and the new episode is reviewable |
 | TBD-follow-up-change | A selected request with a private draft | The request closes, is taken over or changes revision while an earlier read returns late | The old controls cannot act, the draft stays with its question and no stale result restores a retired row |
 | TBD-follow-up-unavailable | A cached review and a current independent source | A read fails, access changes and the operator returns | Stale data cannot establish an empty queue, access loss clears protected content and a fresh read restores only current authorised rows |
 
