@@ -27,6 +27,14 @@ On `57828b893` the same degraded frame appeared both when a fresh check had open
 
 In `pwa/test/overlord-recovery-words.test.tsx` retain the stopped status, the separate safeguard and the alternative to renew. Replace the unconditional next-step expectation with exact expectations for Live, Shadow and a missing lane. Cover both binding and non-binding rows, pending work, a hold-off, no current session, a generic stop, a failed check and an unavailable conversation. Keep “renewal stopped” distinct from “session stopped”. Replay the same generation moving from degraded to active and check that the old advice clears while any independent limit remains. Confirm zero requests from reading the explanation, including after reconnect. Do not infer or display any card contents or verification answers.
 
+## Isolation in the same Authority panel
+
+Include the read-only explanation from [#5841](https://github.com/Synapsium-Labs/overlord/issues/5841) in the recovery reading scenario. The existing `shared-user` key covers both shared access and missing evidence. Even a measured shared-access result can arise from storage permissions rather than identical accounts. The operator response omits the cause. Keep this presentation separate from a future server diagnostic or trust decision.
+
+On the panel code from 57828b893, a disposable render of `LadderPart` used the same shared-account sentence for standing, unmeasured and lifted conditions. After a lifted response with Full effective, a failed refresh kept “In effect: Full” with a separate last-read time. An unmeasured condition with Chat selected also claimed shared access. All 26 existing ladder component tests passed.
+
+In `pwa/test/overlord-ladder-part.test.tsx`, render standing, unmeasured, lifted, stale after lifted, unmeasured again and standing again on one mount. Check both `data-binding` when present and `data-condition` even when a stricter limit binds. Verify the neutral name, current explanation, actual limit and effective level independently. Preserve the stale timestamp and label the retained level as last known. Include a missing row, an unknown reading, a failed initial read and an older response. Retain the raw-key fallback for unfamiliar conditions. Compare current and unavailable capabilities, and a passing renewal with isolation still unmeasured. Assert no new requests, authority writes or changes to control eligibility.
+
 ## Delivery
 
 1. Confirm the plan and merge this specification via GitHub. Keep the branch. Agree the two scenario allocations with Fleet. This work can proceed with current authority readings while Fleet owns the separate server reason and single-session renewal paths. Coordinate the Waiting on you explanation in `ThroneModes.tsx` with #5819.

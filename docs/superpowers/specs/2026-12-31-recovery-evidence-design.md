@@ -20,6 +20,21 @@ The stopped phase establishes that renewal stopped for the displayed generation.
 
 When the current stopped generation reports a recognised step, show the step in the row even on first load with no local request. Say it once if a matching outcome already names it. Without a step, leave the cause unspecified. Ignore unknown steps and steps on other phases. Preserve the pending outcome and any hold-off. A step alone cannot establish whether live verification is still owed.
 
+## Isolation after a renewal
+
+The [isolation explanation in Vision #56](https://github.com/Synapsium-Labs/overlord-vision/blob/e4e447b/docs/superpowers/plans/2026-12-26-isolation-evidence.md) covers the operator view of [#5841](https://github.com/Synapsium-Labs/overlord/issues/5841). A successful renewal says nothing about isolation. In Authority, label both the condition and any binding **Server and Fleet isolation**. Use each row's own reading. Keep the actual effective level and all independent restrictions visible.
+
+| Current reading | Explanation |
+| --- | --- |
+| Unmeasured | The server could not verify isolation. Show the reported limit and suggest checking the current isolation diagnostic. |
+| Standing | The isolation check found shared access. Show the limit and suggest reviewing service accounts and access to server storage. The precise cause is unavailable here. |
+| Lifted | The isolation check passed. Show that this condition no longer limits authority. Do not suggest that Full is available, the hosts are separate or a witness has verified the change. |
+| Missing or unfamiliar | Identify unavailable evidence. Never infer a pass or shared access from the condition name, a working connection or an unrelated warning. |
+
+For a stale response, mark retained levels and condition readings as last known with the existing read time. Do not describe a previous pass as current. Replace the old explanation when a new reading arrives. Never present a potential limit as the effective level. In particular, a ceiling of Advise can coexist with Chat in effect.
+
+Use the existing operator response only. Show no identifiers, paths or raw diagnostics. Keep the current checks, controls, capabilities, witness and signing policies unchanged. A new trust source or host change remains outside this work.
+
 ## Which action is useful now
 
 Show a pending request before shadow-mode advice or a recommendation to renew. Retain the separate warning for two failed checks even alongside a pending request. A completed request does not clear that safeguard. In shadow, explain that recording a request starts no renewal. Preserve Off with no restrictions. Preserve the current outcome, session identity, stale-response handling and eligibility of every action.
@@ -43,7 +58,7 @@ capabilities: overlord-recovery
 
 | Scenario | Given | When | Then |
 | --- | --- | --- | --- |
-| TBD-recovery-reading | A load or generation restriction applies | The operator views the restriction in Settings, Authority details, a session result or a decision | Unavailable readings identify what could not be measured, a stopped generation makes no claim about an unverified notice, measured readings retain their explanation and lifted rows never claim an active failure |
+| TBD-recovery-reading | The console has a load, generation or isolation reading | The operator inspects recovery or authority as readings change, fail or become stale | Missing evidence stays unknown, a stopped generation makes no claim about an unverified notice, measured readings retain their explanation, lifted conditions never claim an active failure and retained readings are identified as last known |
 | TBD-recovery-priority | A stopped generation with or without a pending request and a separate safeguard | Live, Shadow, an unknown mode or an older authority response appears | The pending state stays first, a free Live session explains possible verification in place, unknown mode makes no promise, the safeguard remains visible and no extra request is sent |
 
 ## Verification
