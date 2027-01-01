@@ -232,7 +232,7 @@ describe('a row that ends where the terminal broke it', () => {
 });
 
 describe('the start of a wrapped row', () => {
-  /** What the terminal draws for its box at its row limit, rows of 48 characters after the first column. */
+  /** What the terminal draws for its box at its row limit. */
   const shownBy = (t: Terminal): string => {
     const w = t.cols - 2; const rows = t.box.split('\n').flatMap((l) => Array.from({ length: Math.ceil(l.length / w) }, (_v, i) => l.slice(i * w, (i + 1) * w))).slice(-20);
     const rule = '─'.repeat(t.cols); const drawn = `${rule}\n${rows.map((r, i) => `${i === 0 ? '❯' : ' '} ${r}`).join('\n')}\n${rule}\n  ? for shortcuts`;
@@ -285,7 +285,7 @@ describe('the start of a wrapped row', () => {
   it('at the row limit, a space in front of the first row in view: no Enter', async () => {
     // The first row in view is the second half of a line: the last of our spaces ends the row above it.
     const line = `${'word '.repeat(9)}xx`; const text = `${Array.from({ length: 30 }, (_v, i) => `${line} ${i + 10} and a second half of this row that goes on`).join('\n')}\nend`;
-    const at = (edit: (pane: string) => string): Terminal => { const t = narrow(51); t.height = 50; t.look = () => (t.box === text ? edit(shownBy(t)) : undefined); return t; };
+    const at = (edit: (pane: string) => string): Terminal => { const t = narrow(50); t.height = 50; t.look = () => (t.box === text ? edit(shownBy(t)) : undefined); return t; };
     const same = at((p) => p); expect(await send(same, text)).toEqual({ ok: true }); expect(enters(same)).toBe(1);
     const t = at((p) => p.replace('❯ ', '❯  ')); expect(await send(t, text)).toMatchObject({ ok: false }); expect(enters(t)).toBe(0);
   });
