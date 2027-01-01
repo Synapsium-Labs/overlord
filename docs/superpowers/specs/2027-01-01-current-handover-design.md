@@ -16,7 +16,9 @@ Carry the reference from the instruction through the existing handover client an
 
 Only a note matching the open request can end the wait before the deadline. Recheck its identity when sealing and when reading the replacement card. A failed write must never expose a previous attempt's note, including after a hard renewal. Distinguish a verified absence from an unreadable record. The replacement reads that same note through its existing card. Distinguish a notification, a saved note, a sealed note and evidence of resumption. Acknowledgement alone establishes none of the latter three. Preserve the existing deadline and record a missing note as missing. Never backfill a missing note from another renewal.
 
-Preserve hard renewal, coordinator and ordinary mail behaviour, the closed inbox, all restart safeguards and existing checks before authority returns. Do not enable Live, change authority or trigger a real restart. Do not add a second copy of note content or record prompt text.
+Hard renewal skips asking for a note. A replacement after a hard renewal must never inherit a note from the last automatic checkpoint, even if recording the absence failed. If the record cannot be read or its identity cannot be verified, report that the handover is unavailable.
+
+Preserve coordinator and ordinary mail behaviour, the closed inbox, all restart safeguards and existing checks before authority returns. Do not enable Live, change authority or trigger a real restart. Do not add a second copy of note content or record prompt text.
 
 ## Promise delta
 

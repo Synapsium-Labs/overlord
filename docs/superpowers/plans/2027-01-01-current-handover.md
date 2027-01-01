@@ -2,6 +2,10 @@
 
 [Issue #5670](https://github.com/Synapsium-Labs/overlord/issues/5670) · [Specification](../specs/2027-01-01-current-handover-design.md)
 
+## Delivery with Fleet
+
+Fleet owns the tests and implementation under [#6051](https://github.com/Synapsium-Labs/overlord/issues/6051). Use the input safeguards from [#6019](https://github.com/Synapsium-Labs/overlord/pull/6019) after they merge. Keep live recovery on hold until this change reaches the running services and Fleet verifies the installed versions. Leave the ordinary inbox closed throughout.
+
 ## Slices
 
 ```horkos-slices
