@@ -9,6 +9,7 @@ import { designationMarkOf, lineVerdict, ownStartStands, plannedFor, type LineFa
 import type { ActTarget, PlannedAct } from '../src/continuity/generationsLane.js';
 import type { RenewalAct } from '../src/continuity/renewalFeed.js';
 import { REGISTRY_READ_MS, registryUuidInTime } from '../src/continuity/renewalWiring.js';
+import { systemTimePorts } from '../src/time/system.js';
 import { recordFirstPrompts, restartBody, type StartStepsDeps } from '../src/coord/overlordStartSteps.js';
 import { removeTmpFixtures } from './tmpHelpers.js';
 import { PERIOD, targetWorld, uuidOf, type TargetWorld, type Who } from './renewalTargetWorld.js';
@@ -438,7 +439,7 @@ describe('the verdict, fact by fact', () => {
   it('the registry\'s time limit: a read that is late, or throws, has named nothing', async () => {
     vi.useFakeTimers();
     try {
-      const io = (read: () => Promise<never>) => ({ io: new Proxy({}, { get: () => read }), cfg: { registryDir: '/none' } }) as unknown as Parameters<typeof registryUuidInTime>[0];
+      const io = (read: () => Promise<never>) => ({ io: new Proxy({}, { get: () => read }), cfg: { registryDir: '/none' }, time: systemTimePorts() }) as unknown as Parameters<typeof registryUuidInTime>[0];
       let out: unknown = null; void registryUuidInTime(io(() => new Promise(() => undefined)), 'lane-a-project-a').then((v) => { out = v; });
       await vi.advanceTimersByTimeAsync(REGISTRY_READ_MS - 1); expect(out).toBeNull();
       await vi.advanceTimersByTimeAsync(1); expect(out).toEqual({ kind: 'unmeasured', detail: 'it did not answer within 2 s' }); expect(vi.getTimerCount()).toBe(0);

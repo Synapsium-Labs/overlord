@@ -76,7 +76,7 @@ describe('sendPrompt asks beforeTyping just before the first character', () => {
     const coord = { startsOf: () => ({ ok: true, rows: [{ id: 1, uuid: 'u', source: 'startup' }] }), renewalSwitch: () => 'live', renewalScopeMark: () => ({ ok: true, mark: 1 }),
       designationRead: () => ({ kind: 'not-designated', row: null }), generationsCursor: () => ({ ok: true, lastStartId: 1 }), cardReadOfStart: () => ({ ok: true, read: null }), beginCardWindow: () => { begun += 1; return { changed: true }; },
       liveGenerations: () => ({ ok: true, rows: [{ id: 7, identity: 'lane-a-proj', sessionId: 'lane-a-proj', term: 0, rowIncarnation: null, startId: 1, probeRounds: 0, state: 'carded', walk: 'live', promptWaitsSince: 1 }] }) };
-    const wiring = renewalActsOf({ io: localIO, cfg: { registryDir }, tmux: new Tmux(run), queue: new KeyedQueue(), time: { clock: { wall: () => 0 } } } as never, coord as never, [], {} as never, async () => ({ ok: false }), null);
+    const wiring = renewalActsOf({ io: localIO, cfg: { registryDir }, tmux: new Tmux(run), queue: new KeyedQueue(), time: { clock: { wall: () => 0 }, scheduler: { after: () => () => undefined } } } as never, coord as never, [], {} as never, async () => ({ ok: false }), null);
     await wiring.run([{ target, act: { kind: 'first-prompt' } }] as never);
     expect(begun).toBe(windows);
   });

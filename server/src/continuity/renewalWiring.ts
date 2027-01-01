@@ -25,6 +25,7 @@ import type { GenRow } from './continuityStore.js';
 import { isHandoverAsk } from './renewalFeed.js';
 import { ALL_STARTS, conversationVerdict } from './renewalPreCall.js';
 import type { RegistryUuidRead } from '../coord/incarnationRebindPolicy.js';
+import type { Cancel } from '../time/ports.js';
 
 /** The actor the precompact route writes are journalled under on the box. */
 const PRECOMPACT_ACTOR = 'generations lane';
@@ -34,19 +35,19 @@ const SEND_OPTS = { holdIfAutoContinueArmed: true, refuseIfTurnRunning: true } a
 /** How long one reading of the registry's conversation may take (#6002): a key or a restart waits for it, and the session's queue with them. */
 export const REGISTRY_READ_MS = 2_000;
 /** The conversation the registry names for a session now. One that throws, or has not answered in time, has not named one (#5670). */
-export async function registryUuidInTime(deps: Pick<WatcherDeps, 'io' | 'cfg'>, id: string): Promise<RegistryUuidRead> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
+export async function registryUuidInTime(deps: Pick<WatcherDeps, 'io' | 'cfg' | 'time'>, id: string): Promise<RegistryUuidRead> {
+  let cancel: Cancel | undefined;
   const late = new Promise<RegistryUuidRead>((resolve) => {
-    timer = setTimeout(() => { resolve({ kind: 'unmeasured', detail: `it did not answer within ${REGISTRY_READ_MS / 1000} s` }); }, REGISTRY_READ_MS);
+    cancel = deps.time.scheduler.after(REGISTRY_READ_MS, () => { resolve({ kind: 'unmeasured', detail: `it did not answer within ${REGISTRY_READ_MS / 1000} s` }); });
   });
   try { return await Promise.race([registryUuidOf(deps.io, deps.cfg, id), late]); }
   catch (e) { return { kind: 'unmeasured', detail: e instanceof Error ? e.message : String(e) }; }
-  finally { clearTimeout(timer); }
+  finally { cancel?.(); }
 }
 
 /** #6002: the sender's two questions for one due mail, when it is the renewal's own handover ask, else none: does the registry still name
  *  the conversation of the generation that asked? `g` is that session's live generation. Every other mail is sent as it was. */
-export function handoverQuestionOf(deps: Pick<WatcherDeps, 'io' | 'cfg'>, coord: Pick<WatcherCoordPort, 'startsOf'>, g: GenRow | undefined,
+export function handoverQuestionOf(deps: Pick<WatcherDeps, 'io' | 'cfg' | 'time'>, coord: Pick<WatcherCoordPort, 'startsOf'>, g: GenRow | undefined,
   origin: { readonly fromId: string; readonly subject: string } | null): { readonly besideLook: () => Promise<void>; readonly stillMeant: () => 'go' | 'stop' } | null {
   const beside = g === undefined || !isHandoverAsk(g.state, origin) ? undefined : namedBeside((id) => registryUuidInTime(deps, id), g.sessionId);
   return g === undefined || beside === undefined ? null
