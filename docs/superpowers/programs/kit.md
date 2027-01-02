@@ -83,7 +83,7 @@ this choice.
 | 24 | The package store: install creates the store under the ccrc home and stages every package a live layer names; a layer naming a package the store cannot hold is refused at the seed or at arming | #5230 | done (merged 2026-12-18) | open-install |
 | B | The binding fix (spec `2026-12-08-kit-open-install-design.md` §2): a renewed coordinator keeps its programme, a same-id hand-over takes the current conversation, and a Hand over button | #4554, #4636 | done (merged 2026-12-09; a plain PR built by the coordinator's subagent, the operator's go-ahead of 2026-12-08) | unblock |
 | 25 | Install a package: the door, the test box fetch and check, the confirm screen (that spec §3) | #5318 | done (merged 2026-12-21) | open-install |
-| 26 | The kit as JSON: the document door, Edit as JSON, `overlord kit show` and `apply` (§4) | #5780 (spec and plan), #5901, #5913 (rules); fixes of wave 25's package check: #5934, #5946, #5966 | running: slice 1's tests landed (2026-12-28) and its rules pull request landed (#5913, 2026-12-31), its implementation takes `main` and gets a second reading (#5915, run 6713), slices 2 to 4 planned | open-install |
+| 26 | The kit as JSON: the document door, Edit as JSON, `overlord kit show` and `apply` (§4) | #5780 (spec and plan), #5901, #5913 (rules), #5915; fixes of wave 25's package check: #5934, #5946, #5966 | running: slice 1 landed (tests 2026-12-28, implementation 2027-01-02), a rules pull request follows (run 6809), slices 2 to 4 planned | open-install |
 | 27 | The Overlord's kit acts: the entrusted layer acts, and the command's kit rows built here to the Overlord design's H8, passkey-confirmed (§5) | — | planned (waits on 26) | open-install |
 | 28 | Projects P2's checks: the plan verbs' text check reads every team key that speaks for a ticket; dispatch passes a run's project only when it holds the run's repository, and ccd's pool reader checks the same | #5190 | done (merged 2026-12-17) | projects-checks |
 
@@ -502,10 +502,12 @@ it does not build, and nothing of the seam is on main. Waves 24 to 27 are the pl
     passed review 6717 and landed on 2026-12-31 as `950f97a826`, at the commit `430d8d14a7` that the operator approved (item
     1524). Its full run was green. The judge's result is recorded as pending, not green: the code owner's approval was the one
     blocking reason. The approval covers that commit only, so each later rules pull request asks for its own.
-  - The implementation (run 6713, #5915) is not merged. Review 6718 found two important points and nine minor
-    ones; all are repaired but one, which is declined (M9). The repairs are not pushed: one push carries them together with
-    `main`, which the worker was told to merge on 2026-12-31, then a short second reading of what changed (calls 7808 and
-    7813).
+  - The implementation (run 6713, #5915) had two reviews. Review 6718 found two important points and nine minor ones; all
+    were repaired but one, which is declined (M9). One push carried the repairs together with `main` (calls 7808 and 7813).
+    Review 6780 read that push and passed it with one minor point: three focus cases that no test holds, which slice 2 adds
+    (call 8040).
+  - It landed on 2027-01-02 as `1ba00e33d2`, at the commit `cbc943b13d` that the operator approved (item 1536). Its full run
+    was green. The judge's result is recorded as pending, not green: four proofs that nobody had confirmed.
   - What the reader answers: a required field that is absent, at any level, is `missing-field` at its path, and `source` or
     `version` on a line that has an install object is `unknown-field` (call 7799); any version but the number 1 is
     `document-version` (call 7800).
@@ -538,7 +540,8 @@ it does not build, and nothing of the seam is on main. Waves 24 to 27 are the pl
   - The three staging doors are entered in the route census before their paragraph is in `CLAUDE.md`, as a named list of
     owed doors (`KIT_PARAGRAPH_OWED`, call 7875). An owed door may be in the paragraph already or not. Nothing goes red
     when the paragraph lands, so slice 5's implementation removes the list. The
-    paragraph waits for one rules pull request after #5915, which carries every rules text owed by then (call 8024).
+    paragraph is in the one rules pull request after #5915, which carries every rules text owed by then (call 8024, run
+    6809).
   - The trace's options are pinned: at most one `-q`, and none that hides a line, `--trace-fds` included (call 7796).
   - #5921 left the merge queue twice because `git fetch` stalled in a job's checkout until the job's time limit. The third
     entry landed it. #5926 describes the fault; it is not this programme's work.
@@ -631,9 +634,13 @@ it does not build, and nothing of the seam is on main. Waves 24 to 27 are the pl
     a kit;
   - slice 2 bounds the list of problems a preview answers: 240 KB of empty package lines gives 240,000 of them. It also
     measures how the store treats two names that differ only in a lone surrogate;
-  - the next rules-only change to `server/test/ccrc-api-closed.test.ts` adds the check that no row key stands twice (review
-    6717 F1: `expect(clientRoutes(), 'no row key twice').toHaveLength(routeKeys().size);`). Slice 4 needs such a change
-    before its implementation, for `kit.plan` and `kit.stage`;
+  - slice 2 adds three focus cases to `pwa/test/kit-document-panel.test.ts` (review 6780 F1, call 8040). They click with
+    `fireEvent.click` and no `focus()` before it, and the Close case also takes the focus away first. They hold
+    `!open || holdsFocus()` and `ours.current = true` in `pwa/src/kit/KitDocumentPanel.tsx`. The same change corrects that
+    file's comment "or its own button asked", which is not true of Read again with the focus outside the panel;
+  - not measured for the panel: WebKit, a screen reader and a real phone;
+  - run 6809 adds the check that no row key stands twice (review 6717 F1). Slice 4 needs one more rules-only change to
+    `server/test/ccrc-api-closed.test.ts` before its implementation, for `kit.plan` and `kit.stage`;
   - review 6707 F4: the drift reading in `kit-document-read.test.ts` asserts nothing, and "a pin" has no case.
 - Slice 4 of wave 23 PR B has run against stand-ins only. Not measured, and read from the first staging runs:
   - the unit, the firewall's reload, the polkit rule and `NFTSet=` on a real box, and the binary under the unit's sandbox;
@@ -716,18 +723,18 @@ it does not build, and nothing of the seam is on main. Waves 24 to 27 are the pl
 
 ## Next-wave brief
 
-One run is open: 6713 (#5915, takes `main` and pushes once). Waves left after wave 23: 26 and 27, and 20 and 21 once #274 lands.
+One run is open: 6809 (the rules pull request). Waves left after wave 23: 26 and 27, and 20 and 21 once #274 lands.
 
 **In order, wave 26**
-1. #5915 takes `main`, is pushed once and gets its second reading. The operator is then asked to approve its exact final
-   head, and it lands.
-2. One rules pull request follows (call 8024), with a run, a review and an approval of its own. It carries:
+1. The rules pull request (run 6809, call 8024) is built, gets a review, and lands on the operator's approval of its exact
+   commit. It carries:
    - the `CLAUDE.md` sentence about `GET /api/kit/document`, and the correction of the same bullet's "the one kit door that
-     does", which #5915 makes wrong;
+     does", which #5915 made wrong;
    - the `CLAUDE.md` paragraph of the Atlassian CLI's doors with the three staging doors, and the matching sentence in
-     `agent/CLAUDE.md`;
+     `agent/CLAUDE.md`. Wave 23's slice 5 needs this paragraph before it removes the list of owed doors;
    - review 6717's check that no row key stands twice.
-3. Slice 2 (`kit-document-apply`, six scenarios): its tests, then its implementation. It reads the plan's Task 2, the spec's
+2. Slice 2 (`kit-document-apply`, six scenarios): its tests, then its implementation. The tests wait for this programme's
+   turn to take promise ids, because one pull request at a time takes them. It reads the plan's Task 2, the spec's
    sections 3 to 5, and the carried constraints above.
 
 **Wave 23 PR B, slice 5 (`twg-after-staging`)**

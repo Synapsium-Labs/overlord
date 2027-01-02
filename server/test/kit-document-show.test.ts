@@ -27,7 +27,7 @@ import { systemTimePorts } from '../src/time/system.js';
 
 describe('overlord kit show (a strict expected failure until the implementation pull request)', () => {
   // @promise OVD-S231
-  it.fails('prints the document the console reads, under both names, inside a session and outside one, and writes nothing', async () => {
+  it('prints the document the console reads, under both names, inside a session and outside one, and writes nothing', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'ccrc-kit-doc-show-'));
     const apps: FastifyInstance[] = [];
     try {
