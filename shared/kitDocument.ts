@@ -206,15 +206,25 @@ function readLayers(p: Problems, v: unknown): void {
 
 const refuse = (path: string, word: KitDocumentWord): KitDocumentRead => ({ ok: false, problems: [problemOf(path, word)] });
 
-/** A JSON text's strings and its structure, in order; a number or a literal matters to nothing here and is skipped. */
-const JSON_TOKEN = /"[^"\\]*(?:\\.[^"\\]*)*"|[{}[\],]/g;
+/** A JSON text's strings and its structure, in order; a number or a literal matters to nothing here and is skipped. One pass, whatever the
+ *  text holds: a pattern that looks for a string from every quote may read the rest of the text once for each. */
+function* jsonTokensOf(text: string): Generator<string> {
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charAt(i);
+    if (c === '"') {
+      const from = i;
+      for (i++; i < text.length && text.charAt(i) !== '"'; i++) if (text.charAt(i) === '\\') i++;
+      yield text.slice(from, i + 1);
+    } else if ('{}[],'.includes(c)) yield c;
+  }
+}
 
 /** The path of the first key an object of the text writes twice, or null. `JSON.parse` keeps the last copy and drops the others
  *  silently, so a layer written twice would lose the operator's first list without a word. Only asked of a text that parsed. */
 function repeatedKeyOf(text: string): string | null {
   /** One open value: its path, its keys so far (null for a list), and the key or index of the member being read. */
   const open: { readonly at: string; readonly keys: Set<string> | null; key: string | null; n: number }[] = [];
-  for (const [token] of text.matchAll(JSON_TOKEN)) {
+  for (const token of jsonTokensOf(text)) {
     const top = open[open.length - 1];
     const under = (k: string): string => (top === undefined || top.at === '' ? k : `${top.at}.${k}`);
     if (token === '{' || token === '[') {

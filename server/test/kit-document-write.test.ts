@@ -2,7 +2,7 @@
 // its two doors (`server/src/kit/documentRoutes.ts`, L4) ask and read, in their order. The pinned suites drive the real server; these
 // hold the facts a real server cannot be stopped at: a name the store lacks, a census the store moves under, what a failed write logs.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { KitDocument } from '../../shared/kitDocument.js';
+import { KIT_DOCUMENT_MAX_BYTES, type KitDocument } from '../../shared/kitDocument.js';
 import { applyKitDocument, kitEvents, kitStoreView, setLayer, setSourceTrust } from '../src/kit/kitStore.js';
 import { ACTOR, HOOK, PLAIN, docRig, type DocRig } from './kitDocumentRig.js';
 import { removeTmpFixtures } from './tmpHelpers.js';
@@ -140,6 +140,34 @@ describe('the document doors', () => {
     const logged = said.flatMap((s) => s.mock.calls.flat().map(String));
     expect(logged).toEqual([expect.stringMatching(/^ccrc-server: kit: .*fixture abort/)]);
     for (const part of [PLAIN.name, 'market-a', 'reviewer', doc.storeDigest]) expect(logged.join()).not.toContain(part);
+    expect(r.tables()).toEqual(before);
+  });
+
+  it('a document at the size limit is read however its client escapes it, at the preview and the apply', async () => {
+    const r = rig();
+    const text = JSON.stringify(role(await r.read(), 'worker', []));
+    const full = text + ' '.repeat(KIT_DOCUMENT_MAX_BYTES - Buffer.byteLength(text));
+    /** A JSON string whose every character is a six-byte escape. */
+    const escaped = `"${[...full].map((c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`).join('')}"`;
+    expect(escaped.length, 'past Fastify\'s own limit of 1 MiB').toBeGreaterThan(1024 * 1024);
+    const send = (method: 'POST' | 'PUT', url: string, rest = '') => r.app.inject({ method, url, headers: { 'content-type': 'application/json' }, payload: `{"text":${escaped}${rest}}` });
+    const previewed = await send('POST', '/api/kit/document/plan');
+    expect([previewed.statusCode, previewed.json().plan?.lines.length]).toEqual([200, 1]);
+    const applied = await send('PUT', '/api/kit/document', `,"planHash":"${previewed.json().plan.planHash}"`);
+    expect([applied.statusCode, applied.json().ok]).toEqual([200, true]);
+    expect((await r.read()).layers.role['worker']).toEqual([]);
+  });
+
+  it('a body with a key that is not the door\'s is refused bad-request, and nothing is written', async () => {
+    const r = rig();
+    const doc = role(await r.read(), 'worker', []);
+    const text = JSON.stringify(doc);
+    const { planHash } = (await r.plan(doc)).body.plan;
+    const before = r.tables();
+    for (const [method, url, payload] of [['POST', '/api/kit/document/plan', { text, planHash }], ['PUT', '/api/kit/document', { text, planHash, force: 'yes' }]] as const) {
+      const res = await r.app.inject({ method, url, payload });
+      expect([res.statusCode, res.json().error], `${method} ${url}`).toEqual([400, 'bad-request']);
+    }
     expect(r.tables()).toEqual(before);
   });
 

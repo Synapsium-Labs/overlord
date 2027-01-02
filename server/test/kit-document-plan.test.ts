@@ -97,6 +97,22 @@ describe('what a changed layer says', () => {
       over({ layers: [{ scope: 'role', key: 'worker', packages: [PLAIN.name] }, { scope: 'role', key: 'reviewer', packages: [] }] }).plan((d) => { d.layers.role['worker'] = []; }).plan.planHash];
     expect(new Set([empty, ...others]).size).toBe(4);
   });
+
+  it('two previews of one store that differ only in the package a line is about, or only in a line\'s text, have two hashes', () => {
+    const other = pkg('other-tool@market-a');
+    const s = over({ packages: [PLAIN, other] });
+    const [one, two] = [PLAIN, other].map((p) => s.plan((d) => { d.layers.role['worker'] = [p.name]; }));
+    const shape = (p: KitDocumentPlanned) => [p.plan.stepUp, p.plan.lines.map((l) => [l.group, l.path, l.word])];
+    expect([shape(one!), lines(one!)]).toEqual([shape(two!), [['added', 'layers.role.worker', [PLAIN.name], null]]]);
+    expect(two!.plan.planHash).not.toBe(one!.plan.planHash);
+
+    // A package's hooks are in no document, so the store's digest does not hold them: only the hook line's text tells the two apart.
+    const hooked = (event: string) => over({ packages: [pkg(HOOK.name, { parts: { skills: [], agents: [], mcpServers: [], hookEvents: [event] } })] });
+    const [stop, start] = [hooked('Stop'), hooked('SessionStart')];
+    const [a, b] = [stop, start].map((x) => x.plan((d) => { d.layers.role['worker'] = [HOOK.name]; }));
+    expect([start.stored.storeDigest, shape(b!), lines(b!)]).toEqual([stop.stored.storeDigest, shape(a!), lines(a!)]);
+    expect(b!.plan.planHash).not.toBe(a!.plan.planHash);
+  });
 });
 
 describe('an install line', () => {
@@ -125,6 +141,15 @@ describe('a line the mask touched', () => {
   it('reads as its stored row, and is masked indeed', () => {
     expect([at >= 0, hasSecretMaskNotice(s.shown.sources[0]!.location), hasSecretMaskNotice(JSON.stringify(s.stored))]).toEqual([true, true, false]);
     expect(s.plan().plan.lines).toEqual([]);
+  });
+
+  it('a masked value spelled in full is the stored one: no line, and nothing to write', () => {
+    const p = s.plan((d) => {
+      d.sources[0]!['location'] = s.stored.sources[0]!.location;
+      d.packages[at]!['name'] = hidden.name;
+      d.layers.role['worker'] = [hidden.name];
+    });
+    expect([p.plan.lines, p.writes]).toEqual([[], { trust: [], layers: [] }]);
   });
 
   it('a changed kind beside a masked location is source-differs, and a changed source on a masked package package-differs (N2)', () => {
@@ -164,6 +189,14 @@ describe('the package store', () => {
     expect([withIt.asksStore, withIt.plan.lines.map((l) => l.group)]).toEqual([false, ['added']]);
     expect(ask(['absent-tool@market-a'], null).asksStore, 'never for a layer a rule already refuses').toBe(false);
     expect(ask([PLAIN.name], null, ROWS_OFF).asksStore, 'never while no launch row composes the layer').toBe(false);
+    // A refusal by the store is said of the document's layer, with the layer door's word, and speaks of no launch row.
+    const said = (store: KitDocumentStoreRead): string => ask([PLAIN.name], store).plan.lines[0]!.text;
+    expect(said({ kind: 'read', hold: { state: 'read', packages: [] } }))
+      .toBe(`worker role, ${PLAIN.name}: kit-store. The fleet box's kit package store does not hold what this layer adds: ${PLAIN.name} (version 1.0.0 is not staged).`);
+    expect(said({ kind: 'read', hold: { state: 'absent' } }))
+      .toBe(`worker role, ${PLAIN.name}: kit-store. The fleet box has no kit package store, so it does not hold what this layer adds: ${PLAIN.name} (version 1.0.0 is not staged).`);
+    expect(said({ kind: 'unread', verdict: { kind: 'store-unmeasured', detail: 'the fleet box said nothing' } }))
+      .toBe(`worker role, ${PLAIN.name}: store-unmeasured. The fleet box said nothing.`);
   });
 });
 
@@ -173,6 +206,7 @@ describe('the reader: a key written twice', () => {
     ['a layer', doc, 'layers.role.worker'],
     ['a section', doc.replace('"packages":[]', '"packages":[],"packages":[]').replace('"worker":["x"],', ''), 'packages'],
     ['the same key spelled with an escape', doc.replace('"worker":[]', '"w\\u006frker":[]'), 'layers.role.worker'],
+    ['a key after a string that ends in an escaped backslash and quote', doc.replace('["x"]', '["x\\\\\\""]'), 'layers.role.worker'],
     ['a key of a line in a list', doc.replace('"sources":[]', '"sources":[{"name":"a"},{"name":"b","name":"c"}]').replace('"worker":["x"],', ''), 'sources.1.name'],
   ])('%s is refused alone, at that key', (_what, text, at) => {
     expect(readKitDocument(text)).toEqual({ ok: false, problems: [{ path: at, word: 'bad-document' }] });

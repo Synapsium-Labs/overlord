@@ -124,7 +124,8 @@ export function layerStoreWordOf(v: Exclude<KitArmVerdict, { kind: 'ok' }>): { w
   return { word: 'kit-store', detail, gaps: v.kind === 'gaps' ? v.gaps : [] };
 }
 
-const gapWords = (g: KitArmGap): string =>
+/** One gap's package and its reason. */
+export const gapWords = (g: KitArmGap): string =>
   g.reason === 'unknown-package' ? `${g.name} (the kit catalogue holds no such package)`
     : g.reason === 'version-not-concrete' ? `${g.name} (recorded at version ${g.version ?? ''}, which names no staged tree)`
       : `${g.name} (version ${g.version ?? ''} is not staged)`;

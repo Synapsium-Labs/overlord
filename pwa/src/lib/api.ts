@@ -510,7 +510,7 @@ export function createApi(fetchImpl: typeof fetch = (...args) => fetch(...args))
     kitDocument: () => readAnswer('/api/kit/document', undefined, readKitDocumentAnswer, KIT_NO_ANSWER),
     /** The document's preview and its apply (Kit W26). The preview writes nothing, so its every answer is read, and only no answer is
      *  `PREVIEW_NO_ANSWER`. The apply rejects with its `ApiError`, as the other kit writes do, which `applyRefusalOf` reads. */
-    planKitDocument: (text: string) => readAnswer('/api/kit/document/plan', jsonInit({ text }), readPreviewAnswer, PREVIEW_NO_ANSWER),
+    planKitDocument: (text: string) => readAnswer('/api/kit/document/plan', jsonInit({ text }), (status, body) => readPreviewAnswer(status, body, text), PREVIEW_NO_ANSWER),
     applyKitDocument: async (text: string, planHash: string) =>
       (await request('/api/kit/document', { ...jsonInit({ text, planHash }), method: 'PUT' })).json().catch(() => 'unreadable') as Promise<unknown>,
     kitDrift: () => readAnswer('/api/kit/drift', undefined, readKitDrift, KIT_NO_ANSWER),

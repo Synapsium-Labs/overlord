@@ -227,7 +227,8 @@ export type KitDocumentWrite =
 /** THE ONE WRITER of a whole kit document (Kit W26): every trust that moves and every layer that changes, in one transaction, each
  *  through its own writer's inner function, so the rows and the events are the buttons' own. The store is read again inside the
  *  transaction, and one that is no longer the store the document was read from (`storeDigest`) is `store-moved`, with nothing written.
- *  A name the store lacks throws, which rolls the whole document back. Answers the digest of the store it left. */
+ *  A source the store lacks throws, which rolls the whole document back. A layer's names are not checked here: a layer is written with the
+ *  names it is given, which the plan judged, over this same store (`planKitDocument`). Answers the digest of the store it left. */
 export function applyKitDocument(db: DatabaseSync, change: KitDocumentWrites & { readonly storeDigest: string }, actor: string, at: number): KitDocumentWrite {
   return tx(db, (): KitDocumentWrite => {
     const before = kitStoreView(db);

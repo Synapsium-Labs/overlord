@@ -64,8 +64,18 @@ describe('a preview as the panel reads it', () => {
     expect(readPreviewAnswer(200, { ok: true, plan: planOf(...groups.map((g) => line(g))) })).toMatchObject({ confirm, said });
   });
 
-  it('a plan that will ask the step-up says so before Confirm is pressed', () => {
-    expect(readPreviewAnswer(200, { ok: true, plan: { ...PLAN, stepUp: true } })).toMatchObject({ confirm: true, said: DW.readyStepUp });
+  it('a plan that will ask the step-up says so before Confirm is pressed, the new one after plan-moved too', () => {
+    const plan = { ...PLAN, stepUp: true };
+    expect(readPreviewAnswer(200, { ok: true, plan })).toMatchObject({ confirm: true, said: `${DW.ready} ${DW.mayAsk}` });
+    const moved = applyRefusalOf(refusal(409, 'plan-moved', { plan }), readPreviewAnswer(200, { ok: true, plan: PLAN }).preview!);
+    expect(moved).toMatchObject({ confirm: true, said: `${DOOR_REFUSAL_WORDS['plan-moved']} ${DW.mayAsk}` });
+  });
+
+  it('a text that is not JSON at all is told so, and a JSON text that is no document is not', async () => {
+    vi.restoreAllMocks();
+    const client = createApi(vi.fn(async () => Response.json({ ok: false, error: 'bad-document', problems: [{ path: '', word: 'bad-document' }], total: 1 }, { status: 400 })) as unknown as typeof fetch);
+    for (const text of ['{', '{"version":1,}', OWN]) expect((await client.planKitDocument(text)).problems, text).toEqual([`The whole text: ${DW.notJson}`]);
+    for (const text of ['[]', '7']) expect((await client.planKitDocument(text)).problems.join(), text).toMatch(/^The whole text: .*wrong kind of value/);
   });
 
   it.each<[string, unknown]>([
@@ -286,6 +296,32 @@ describe('Confirm', () => {
     box().focus();
     act(() => landed());
     expect(box()).toHaveFocus();
+  });
+
+  it('an edit withdraws the step its preview asked for, so the next preview may be confirmed; another card\'s step stays', async () => {
+    let asking!: string | null;
+    let ask!: (card: string | null) => void;
+    const Page = (): ReactNode => {
+      [asking, ask] = useState<string | null>(null);
+      const ctx = {
+        stepUp: { runAct: async () => 'step-up' }, gate: { kind: 'absent' }, ask,
+        confirmFor: (card: string) => (asking === card ? createElement('button', { type: 'button' }, 'THE STEP') : null), held: (card: string) => asking === card,
+      } as unknown as SectionCtx;
+      return createElement(KitDocumentPanel, { ctx });
+    };
+    render(createElement(Page));
+    await press(DW.open);
+    type(OWN);
+    await press(DW.preview);
+    await press(DW.confirm);
+    expect([asking, button('THE STEP') !== null]).toEqual(['document', true]);
+    type(`${OWN}, changed`);
+    expect(asking).toBeNull();
+    await press(DW.preview);
+    expect([button('THE STEP'), button(DW.confirm)!.disabled]).toEqual([null, false]);
+    act(() => ask('sources'));
+    type(OWN);
+    expect(asking, 'the step of another card is not this panel\'s to withdraw').toBe('sources');
   });
 
   it('an apply that ends after the panel was closed and opened again still says how it ended; left closed, it asks for no step', async () => {

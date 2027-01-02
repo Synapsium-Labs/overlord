@@ -31,7 +31,7 @@ export const DOCUMENT_WORDS = {
   noAnswer: 'The kit document read got no answer. Read it again.',
   refused: (why: string) => `The kit document could not be read: ${why}`,
   // Editing it.
-  editHint: 'Edit the document here. You may change what each layer holds and which sources are trusted. Every stored source and package keeps its line.',
+  editHint: "Edit the document here. You may change what each layer holds. Every package's line stays as it is. Every source keeps its line, but you may change whether you trust it.",
   tooLarge: `This text is over ${KIT_DOCUMENT_MAX_BYTES / 1024} KiB, the most an edited document may be, so it cannot be previewed. A kit this large can be read and copied here, and changed with the controls above.`,
   preview: 'Preview',
   confirm: 'Confirm',
@@ -41,11 +41,12 @@ export const DOCUMENT_WORDS = {
   applying: 'Applying the document…',
   nothing: 'This document changes nothing.',
   ready: 'Nothing is changed yet. Read what would change, then confirm.',
-  readyStepUp: "Nothing is changed yet. Read what would change, then confirm. You may be asked to confirm it's you.",
+  mayAsk: "You may be asked to confirm it's you.",
   stepAsked: "Nothing is applied yet. Confirm it's you below, then choose Confirm again.",
   hasRefused: 'Nothing can be applied while a line is refused. Change the refused lines, then preview again.',
   applied: 'Applied.',
   problems: 'This text is not a kit document, so nothing was previewed or applied.',
+  notJson: 'this is not JSON. Look for a missing or extra comma, bracket or quotation mark.',
   moreProblems: (n: number) => `And ${n} more.`,
   previewOlder: 'This server is older than this console and cannot change the kit from a document. Update the server.',
   previewUnreadable: 'This console could not read the preview. It may be older than the server: reload it.',
@@ -116,8 +117,8 @@ const outcome = (said: string, more: Partial<Omit<DocumentOutcome, 'said'>> = {}
   ({ said, problems: [], preview: null, confirm: false, load: false, ...more });
 
 /** A plan as the panel shows it, or null for one it cannot read whole: a line of a group this console does not know may be a change, so
- *  such a plan is never offered to confirm. `lead` takes the place of the sentence a plan that may be confirmed has. */
-function planOutcomeOf(plan: unknown, lead?: string): DocumentOutcome | null {
+ *  such a plan is never offered to confirm. `lead` opens what is said of a plan that may be confirmed; the step-up is named after it. */
+function planOutcomeOf(plan: unknown, lead: string = DOCUMENT_WORDS.ready): DocumentOutcome | null {
   if (!isRecord(plan)) return null;
   const { planHash, stepUp, lines } = plan;
   if (typeof planHash !== 'string' || typeof stepUp !== 'boolean' || !Array.isArray(lines)) return null;
@@ -130,24 +131,31 @@ function planOutcomeOf(plan: unknown, lead?: string): DocumentOutcome | null {
   const preview = { planHash, groups };
   if (read.some((l) => l.group === 'refused')) return outcome(DOCUMENT_WORDS.hasRefused, { preview });
   if (read.every((l) => STILL.includes(l.group))) return outcome(DOCUMENT_WORDS.nothing, { preview });
-  return outcome(lead ?? (stepUp ? DOCUMENT_WORDS.readyStepUp : DOCUMENT_WORDS.ready), { preview, confirm: true });
+  return outcome(stepUp ? `${lead} ${DOCUMENT_WORDS.mayAsk}` : lead, { preview, confirm: true });
 }
 
-function problemsOutcomeOf(body: Record<string, unknown>): DocumentOutcome {
+function isJson(text: string): boolean {
+  try { JSON.parse(text); return true; } catch { return false; }
+}
+
+/** `text` is the text the problems are of, where the caller has it. The server's word for a text that is not JSON is also its word for a
+ *  wrong kind of value, so the text itself tells the two apart. */
+function problemsOutcomeOf(body: Record<string, unknown>, text?: string): DocumentOutcome {
   const given = Array.isArray(body['problems']) ? body['problems'] as readonly unknown[] : [];
   const problems = given.filter(isRecord).map((p) => {
     const why = isOneOf(KIT_DOCUMENT_REFUSALS, p['word']) ? PROBLEM_WORDS[p['word']] : 'the server refused this.';
-    return typeof p['path'] === 'string' && p['path'] !== '' ? `${p['path']}: ${why}` : `The whole text: ${why}`;
+    if (typeof p['path'] === 'string' && p['path'] !== '') return `${p['path']}: ${why}`;
+    return `The whole text: ${p['word'] === 'bad-document' && text !== undefined && !isJson(text) ? DOCUMENT_WORDS.notJson : why}`;
   });
   const more = isCount(body['total']) ? body['total'] - given.length : 0;
   return outcome(DOCUMENT_WORDS.problems, { problems: more > 0 ? [...problems, DOCUMENT_WORDS.moreProblems(more)] : problems });
 }
 
 /** A refusal both doors can answer, or null for a body with no word this console reads that way. */
-function refusalOutcomeOf(body: unknown): DocumentOutcome | null {
+function refusalOutcomeOf(body: unknown, text?: string): DocumentOutcome | null {
   if (!isRecord(body)) return null;
   switch (bodyWordOf(body)) {
-    case 'bad-document': return problemsOutcomeOf(body);
+    case 'bad-document': return problemsOutcomeOf(body, text);
     case 'store-moved': return outcome(DOOR_REFUSAL_WORDS['store-moved'], { load: true });
     case 'plan-moved': return planOutcomeOf(body['plan'], DOOR_REFUSAL_WORDS['plan-moved']);
     case 'has-refused': return planOutcomeOf(body['plan']);
@@ -157,10 +165,11 @@ function refusalOutcomeOf(body: unknown): DocumentOutcome | null {
 
 export const PREVIEW_NO_ANSWER: DocumentOutcome = outcome(DOCUMENT_WORDS.previewNoAnswer);
 
-export function readPreviewAnswer(status: number, body: unknown): DocumentOutcome {
+/** The answer of a preview; `text` is the text that was previewed. */
+export function readPreviewAnswer(status: number, body: unknown, text?: string): DocumentOutcome {
   if (status >= 200 && status < 300) return (isRecord(body) && body['ok'] === true ? planOutcomeOf(body['plan']) : null) ?? outcome(DOCUMENT_WORDS.previewUnreadable);
   if (status === 404) return outcome(DOCUMENT_WORDS.previewOlder);
-  return refusalOutcomeOf(body) ?? outcome(doorWordText(bodyWordOf(body)));
+  return refusalOutcomeOf(body, text) ?? outcome(doorWordText(bodyWordOf(body)));
 }
 
 const APPLY_UNKNOWN = outcome(DOCUMENT_WORDS.applyUnknown, { load: true });

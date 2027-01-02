@@ -24,7 +24,7 @@ import {
 } from '../../../shared/kitDocument.js';
 import { canon } from '../../../shared/settingsDoc.js';
 import { layerRefusalOf, layerSeedRefusalOf, layerWidens, mayCarryHook, type KitStoreSeedView } from './decideKit.js';
-import { layerStoreCheckNeededOf, layerStoreRefusalOf, layerStoreWordOf, type KitArmVerdict, type KitRowStates } from './kitArm.js';
+import { gapWords, layerStoreCheckNeededOf,layerStoreRefusalOf, layerStoreWordOf, type KitArmVerdict, type KitRowStates } from './kitArm.js';
 
 /** The facts of the store a document is composed from (`kitStoreView`'s, by shape). */
 export interface KitDocumentFacts {
@@ -224,6 +224,14 @@ const LAYER_SENTENCES: Readonly<Record<Extract<KitDocumentLineWord, 'seed-first'
   'overlord-hook': "The Overlord's layer may not hold a package that carries, or may carry, a hook.",
 };
 
+/** What a layer refused by the package store is told. The layer door's detail for a gap speaks of a launch row's launches, which a
+ *  preview does not show, so the gap is said of the layer here; any other verdict's own detail reads as it stands. */
+function storeSentenceOf(v: Exclude<KitArmVerdict, { kind: 'ok' }>): string {
+  if (v.kind !== 'gaps') return `${v.detail.charAt(0).toUpperCase()}${v.detail.slice(1)}.`;
+  const lead = v.storeAbsent ? 'The fleet box has no kit package store, so it does not hold' : "The fleet box's kit package store does not hold";
+  return `${lead} what this layer adds: ${v.gaps.map(gapWords).join('; ')}.`;
+}
+
 interface LayerPlan { readonly lines: readonly KitDocumentLine[]; readonly write: KitLayer | null; readonly widens: boolean; readonly asksStore: boolean }
 
 /** One layer, in the layer door's order: the seed, the names, the package store, the step-up. A layer whose list the document leaves as
@@ -268,8 +276,8 @@ function planLayer(i: KitDocumentPlanInput, scope: KitLayerScope, key: string): 
     if (i.store === null) return { ...refused('store-unmeasured', added, 'The package store was not asked.'), asksStore: true };
     const verdict = i.store.kind === 'unread' ? i.store.verdict : layerStoreRefusalOf({ ...asked, store: i.view, hold: i.store.hold });
     if (verdict.kind !== 'ok') {
-      const { word, detail, gaps } = layerStoreWordOf(verdict);
-      return refused(word, gaps.length > 0 ? gaps.map((g) => g.name).sort(compare) : added, `${detail}.`);
+      const { word, gaps } = layerStoreWordOf(verdict);
+      return refused(word, gaps.length > 0 ? gaps.map((g) => g.name).sort(compare) : added, storeSentenceOf(verdict));
     }
   }
 
