@@ -1795,7 +1795,7 @@ exempt-but-authenticated GETs among them (`/api/runs`, `/api/runs/:id/items`,
 `/api/programmes/:slug/history`, `/api/sessions/:id/programme`, `/api/acts`, `/api/sessions/:id/work-state`, `/api/settings`
 (the settings document, read by the console's Edit as JSON page, and by the settings CLI once settings wave S6 adds it),
 `/api/kit/document` (the kit as one JSON document, read by the Kit page and by `overlord kit show`), and the
-two POSTs of the kind, `/api/testbox/tools-sync` and `/api/kit/document/plan`, the preview of an edited kit document, which
+POSTs of the kind, `/api/testbox/tools-sync` and `/api/kit/document/plan`, the preview of an edited kit document, which
 writes nothing) take a live session
 cookie **or** the token, which is how a coordinator reads its own wave ledger from
 the fleet host), `POST /api/token/claim` (the box token's claim door, which
