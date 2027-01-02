@@ -679,9 +679,13 @@ export function parseSource(text: string, fileName = 'source.ts'): ParsedFile {
     }
   }
 
+  // Reading TypeScript's export getters at every node dominates the full-tree pin scan (#3786).
+  // Resolve the hot functions once per file. Keep the same guards and child traversal order.
+  const { isBinaryExpression, isCallExpression, isVariableDeclaration, isImportTypeNode,
+    isFunctionDeclaration, isClassDeclaration, isClassExpression, forEachChild } = ts;
   const visit = (node: ts.Node, scope: readonly string[]): void => {
     const q = (n: string): string => [...scope, n].join('.');
-    if (ts.isBinaryExpression(node) && (node.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken
+    if (isBinaryExpression(node) && (node.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken
       || node.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken
       || node.operatorToken.kind === ts.SyntaxKind.EqualsEqualsToken
       || node.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsToken)) {
@@ -689,13 +693,13 @@ export function parseSource(text: string, fileName = 'source.ts'): ParsedFile {
       comparisons.push({ leftLeaf: leafNameOf(node.left), rightLeaf: leafNameOf(node.right),
         absent: isAbsentValue(node.left) || isAbsentValue(node.right), text: flat(node), start, line: lineOf(start) });
     }
-    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+    if (isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
       const a = node.arguments[0];
       if (a && ts.isStringLiteralLike(a)) {
         imports.push({ specifier: a.text, kind: 'dynamic', typeOnly: false, names: [], line: lineOf(node.getStart(sf)) });
       }
-    } else if (ts.isCallExpression(node)) addCall(node);
-    if (ts.isVariableDeclaration(node) && node.initializer && ts.isIdentifier(node.name)) {
+    } else if (isCallExpression(node)) addCall(node);
+    if (isVariableDeclaration(node) && node.initializer && ts.isIdentifier(node.name)) {
       const start = node.getStart(sf);
       let sc: ts.Node = node.parent;
       while (!(ts.isBlock(sc) || ts.isSourceFile(sc) || ts.isModuleBlock(sc) || ts.isCaseBlock(sc) || ts.isForStatement(sc)
@@ -703,19 +707,19 @@ export function parseSource(text: string, fileName = 'source.ts'): ParsedFile {
       bindings.push({ name: node.name.text, init: node.initializer.getText(sf), initStart: node.initializer.getStart(sf),
         start, end: node.end, line: lineOf(start), scopeStart: sc.getStart(sf), scopeEnd: sc.end });
     }
-    if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument) && ts.isStringLiteral(node.argument.literal)) {
+    if (isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument) && ts.isStringLiteral(node.argument.literal)) {
       // The qualifier's first name (`FastifyReply` in `import('fastify').FastifyReply`); none for `typeof import(…)`.
       let q: ts.EntityName | undefined = node.qualifier;
       while (q && ts.isQualifiedName(q)) q = q.left;
       imports.push({ specifier: node.argument.literal.text, kind: 'type-query', typeOnly: true,
         names: q ? [q.text] : [], line: lineOf(node.getStart(sf)) });
     }
-    if (ts.isFunctionDeclaration(node) && node.name) {
+    if (isFunctionDeclaration(node) && node.name) {
       addSymbol(q(node.name.text), 'function', node);
-      ts.forEachChild(node, (c) => visit(c, [...scope, node.name!.text]));
+      forEachChild(node, (c) => visit(c, [...scope, node.name!.text]));
       return;
     }
-    if ((ts.isClassDeclaration(node) || ts.isClassExpression(node)) && node.name) {
+    if ((isClassDeclaration(node) || isClassExpression(node)) && node.name) {
       const cls = node.name.text;
       addSymbol(q(cls), 'class', node);
       for (const m of node.members) {
@@ -723,21 +727,21 @@ export function parseSource(text: string, fileName = 'source.ts'): ParsedFile {
         const at = (n: string): string => [...own, n].join('.');
         if (ts.isConstructorDeclaration(m)) {
           addSymbol(at('constructor'), 'constructor', m);
-          ts.forEachChild(m, (c) => visit(c, [...own, 'constructor']));
+          forEachChild(m, (c) => visit(c, [...own, 'constructor']));
           continue;
         }
         const mn = nameText(m.name);
-        if (mn === null) { ts.forEachChild(m, (c) => visit(c, own)); continue; }
+        if (mn === null) { forEachChild(m, (c) => visit(c, own)); continue; }
         if (ts.isMethodDeclaration(m)) addSymbol(at(mn), 'method', m);
         else if (ts.isGetAccessorDeclaration(m)) addSymbol(at(mn), 'getter', m);
         else if (ts.isSetAccessorDeclaration(m)) addSymbol(at(mn), 'setter', m);
         else if (ts.isPropertyDeclaration(m) && isFunctionValue(m.initializer)) addSymbol(at(mn), 'arrow-property', m);
-        else { ts.forEachChild(m, (c) => visit(c, own)); continue; }
-        ts.forEachChild(m, (c) => visit(c, [...own, mn]));
+        else { forEachChild(m, (c) => visit(c, own)); continue; }
+        forEachChild(m, (c) => visit(c, [...own, mn]));
       }
       return;
     }
-    if (ts.isVariableDeclaration(node) && isFunctionValue(node.initializer)) {
+    if (isVariableDeclaration(node) && isFunctionValue(node.initializer)) {
       const vn = nameText(node.name);
       if (vn !== null) {
         // The span is the whole statement for a single declaration, so it starts at its `export`/`const`.
@@ -745,11 +749,11 @@ export function parseSource(text: string, fileName = 'source.ts'): ParsedFile {
         const whole = ts.isVariableDeclarationList(list) && list.declarations.length === 1
           && ts.isVariableStatement(list.parent) ? list.parent : node;
         addSymbol(q(vn), 'variable-function', whole);
-        ts.forEachChild(node, (c) => visit(c, [...scope, vn]));
+        forEachChild(node, (c) => visit(c, [...scope, vn]));
         return;
       }
     }
-    ts.forEachChild(node, (c) => visit(c, scope));
+    forEachChild(node, (c) => visit(c, scope));
   };
   visit(sf, []);
   imports.sort((a, b) => a.line - b.line);
