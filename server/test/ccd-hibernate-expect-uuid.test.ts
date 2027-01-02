@@ -1,18 +1,3 @@
-// Expected failures for the restart that ends only the conversation that was checked (#5670, host half; spec
-// docs/superpowers/specs/2027-01-01-restart-host-identity-guard-design.md, plan of the same name, slice `restart-identity`).
-// Each case is strict: it stays an expected failure until `ccd hibernate --roll [--fresh] --expect-uuid <uuid> <id>` and the
-// lock on the conversation's name are in ccd/ccd.
-//
-// Every case builds its own fixture HOME and runs the real ccd/ccd in it. tmux and the unit's manager are stand-ins that log
-// what they were asked; every other tool that could leave the HOME answers 97. The pane and the supervisor are real sleeping
-// processes, because their start times are compared.
-//
-// The marker counts ANY failure as the expected one: a thrown fixture fault and a case that ran out of time as well as a failed
-// comparison. So two things are reported beside it, as unhandled rejections, which fail the run even under the marker: a control
-// that does not hold (`must`, for what is true with and without the change), and whatever a case throws that is not a comparison
-// (its `catch`). A case that runs out of time is not reported; its limit is several times what it needs.
-// ccd's path is read from the one list of generated regions that names it, because this file may import no test helper.
-// Neutral names throughout (public repository).
 import { execFileSync, spawn } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -21,9 +6,119 @@ import { expect, it } from 'vitest';
 import { generateAccountsSh } from '../../shared/generate.mjs';
 import { REGIONS } from '../../shared/hook-helpers.mjs';
 import { parseRoster } from '../../shared/roster.js';
+import { ghContainedEnv } from './ccdWsHelpers.js';
+import { spawnSyncGroup } from './spawnGroup.js';
+
+// #5670 positive control for the existing command, before checking a supplied conversation ID.
+// Two disposable sleepers stand in for the pane and supervisor. Bash functions simulate the session and service manager.
+it('an idle fresh roll without an expected ID restarts exactly once and leaves its transcripts intact', () => {
+  const ID = 'claude-project-a';
+  const UUID = 'a0000000-0000-4000-8000-000000000001';
+  const OTHER = 'b0000000-0000-4000-8000-000000000002';
+  const CCD = path.resolve(__dirname, '../..', REGIONS.find((r) => r.name === 'hook')!.file);
+  const home = mkdtempSync(path.join(tmpdir(), 'ccrc-uuid-'));
+  const pane = spawn('/bin/sleep', ['900'], { stdio: 'ignore' });
+  const sup = spawn('/bin/sleep', ['900'], { stdio: 'ignore' });
+  try {
+    /** What a session's record holds as its start time: the kernel's start ticks, or what ps prints on a box with no /proc. */
+    const startOf = (pid: number | undefined): string => existsSync(`/proc/${pid}/stat`)
+      ? readFileSync(`/proc/${pid}/stat`, 'utf8').replace(/^.*\) /s, '').split(' ')[19]!
+      : execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', env: { LC_ALL: 'C', TZ: 'UTC' } }).trim();
+    const at = (name: string): string => path.join(home, name);
+    const put = (name: string, text: string, mode = 0o600): void => {
+      mkdirSync(path.dirname(at(name)), { recursive: true });
+      writeFileSync(at(name), text, { mode });
+    };
+    const text = (name: string): string => existsSync(at(name)) ? readFileSync(at(name), 'utf8') : '';
+    put('.ccrc/accounts.sh', generateAccountsSh(parseRoster({ version: 1, accounts: [
+      { id: 'claude', label: 'claude', configDirSuffix: '.claude', exec: { kind: 'upstream' }, homeAble: true, hue: 'cyan', telemetry: 'anthropic' },
+      { id: 'claude-b', label: 'claude-b', configDirSuffix: '.claude-b', exec: { kind: 'generated' }, homeAble: true, hue: 'blue', telemetry: 'anthropic' },
+      { id: 'claude-c', label: 'claude-c', configDirSuffix: '.claude-c', exec: { kind: 'generated' }, homeAble: true, hue: 'green', telemetry: 'anthropic' },
+    ] })));
+    for (const name of ['claude', 'claude-b', 'claude-c']) put(`.local/bin/${name}`, '#!/bin/sh\n', 0o755);
+    put('pane', `${'─'.repeat(24)}\n❯ \n${'─'.repeat(24)}\n  ? for shortcuts\n`);
+    put('unit', `MainPID=${sup.pid}\nActiveState=active\n`);
+    put('stubs.sh', `
+      tmux() { echo "tmux $*" >> "$HOME/calls"
+        case "$*" in *pane_active*) echo "1 200"; return 0 ;; esac
+        case "$*" in *session_attached*) eval "\${ATTACHED:-:}"; echo 0; return 0 ;; esac
+        case "\${1:-}" in
+          has-session)  [[ "$(grep -E '^tmux (kill|new)-session' "$HOME/calls" | tail -1)" == *kill-session* ]] && { echo "can't find session"; return 1; } ;;
+          capture-pane) cat "$HOME/pane" ;;
+          list-panes)   echo ${pane.pid} ;;
+        esac; return 0; }
+      systemctl() { case "$*" in *" show "*) cat "$HOME/unit"; return ;; esac; echo "systemctl $*" >> "$HOME/calls"; }
+      launchctl() { case "$*" in print*claude-session*) sed -n 's/^ActiveState=active$/\tstate = running/p; s/^MainPID=/\tpid = /p' "$HOME/unit"; return ;; esac; echo "launchctl $*" >> "$HOME/calls"; }
+      sleep() { :; }; _have_systemctl() { return 1; }; _spawn_settle() { return 0; }
+    `);
+    /** One ccd process: the real source, the stand-ins, then `code`. */
+    const sh = (code: string): string => {
+      const env = ghContainedEnv(home, {
+        HOME: home, PATH: process.env['PATH'] ?? '/usr/bin:/bin', TMPDIR: home, LANG: 'C.UTF-8',
+        CCD_SRC: CCD, CCD_CODE: code, CCD_MOUNTINFO: at('mountinfo'), CCD_CHILD_TMPDIR_SUN_MAX: '4096',
+        CCRC_BROWSER_MCP_DEFAULT: 'on', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1',
+        GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.invalid',
+      }, { systemd: true, tmux: true, net: true });
+      const r = spawnSyncGroup('bash', ['-c',
+        'src=$CCD_SRC code=$CCD_CODE; unset CCD_SRC CCD_CODE; source "$src"; FLEET_SPAWN_PINS=; source "$HOME/stubs.sh"; eval "$code"',
+      ], { cwd: home, encoding: 'utf8', env, timeout: 30_000 });
+      if (r.error) throw r.error;
+      expect(r.status, r.stderr).toBe(0);
+      return r.stdout.trim();
+    };
+    const calls = (what: RegExp): string[] => text('calls').split('\n').filter((l) => what.test(l));
+    mkdirSync(at('.cc-sessions')); mkdirSync(at('.cc-limits')); mkdirSync(at('projects/project-a'), { recursive: true });
+    const stopAt = Date.now() - 7_200_000;
+    put(`.claude/sessions/${pane.pid}.json`, JSON.stringify({
+      pid: pane.pid, procStart: startOf(pane.pid), sessionId: UUID, status: 'idle', statusUpdatedAt: 1,
+    }));
+    put(`.cc-sessions/${ID}.turn.json`, `${JSON.stringify({ v: 1, sessionId: UUID, state: 'done', event: 'Stop', at: stopAt, turnAt: stopAt - 60_000, stopAt,
+      bg: 0, bgKinds: '', bgIds: '', err: null, restartAt: null, lostBg: 0, lostKinds: '', lostIds: '', crons: 0 })}\n`);
+    put(`.cc-sessions/${ID}.supconv`, `${sup.pid} ${startOf(sup.pid)}`);
+    const transcripts = sh(`w="$HOME/projects/project-a"; _reg_set ${ID} uuid ${UUID}; _reg_set ${ID} wrapper claude; _reg_set ${ID} home claude
+      _reg_set ${ID} project project-a; _reg_set ${ID} workdir "$w"; _reg_claim ${ID}
+      d="$HOME/.claude/projects/$(_munge_wd "$(_ws_realpath "$w")")"; mkdir -p "$d"; printf %s "$d"`);
+    expect(path.dirname(transcripts)).toBe(at('.claude/projects'));
+    const message = (id: string) => JSON.stringify({ type: 'message', sessionId: id }) + '\n';
+    for (const uuid of [UUID, OTHER]) appendFileSync(path.join(transcripts, uuid + '.jsonl'), message(uuid));
+    const before = readdirSync(transcripts).sort();
+
+    const result = sh(`( cmd_hibernate --roll --fresh ${ID} ) 2>&1; echo "rc=$?"`);
+    expect(result.split('\n').slice(-2)).toEqual([`rolled ${ID}`, 'rc=0']);
+    const next = text(`.cc-sessions/${ID}.uuid`).trim();
+    expect(next).toMatch(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+    expect([UUID, OTHER]).not.toContain(next);
+    expect(calls(/^tmux kill-session/)).toHaveLength(1);
+    const starts = calls(/^tmux new-session/);
+    expect(starts).toHaveLength(1);
+    expect(starts[0]).toContain(`--session-id '${next}'`);
+    expect(text('.cc-sessions/swap.log')).toContain(`fresh start, uuid ${UUID} -> ${next}`);
+    expect(readdirSync(transcripts).sort()).toEqual(before);
+    for (const uuid of [UUID, OTHER]) expect(readFileSync(path.join(transcripts, uuid + '.jsonl'), 'utf8')).toBe(message(uuid));
+  } finally {
+    pane.kill('SIGKILL');
+    sup.kill('SIGKILL');
+    rmSync(home, { recursive: true, force: true });
+  }
+}, 120_000);
 
 // @promise OVD-S267
 it.fails('a restart that names the conversation an idle session runs ends it and starts one new one', () => {
+  // Expected failures for the restart that ends only the conversation that was checked (#5670, host half; spec
+  // docs/superpowers/specs/2027-01-01-restart-host-identity-guard-design.md, plan of the same name, slice `restart-identity`).
+  // Each case is strict: it stays an expected failure until `ccd hibernate --roll [--fresh] --expect-uuid <uuid> <id>` and the
+  // lock on the conversation's name are in ccd/ccd.
+  //
+  // Every case builds its own fixture HOME and runs the real ccd/ccd in it. tmux and the unit's manager are stand-ins that log
+  // what they were asked; every other tool that could leave the HOME answers 97. The pane and the supervisor are real sleeping
+  // processes, because their start times are compared.
+  //
+  // The marker counts ANY failure as the expected one: a thrown fixture fault and a case that ran out of time as well as a failed
+  // comparison. So two things are reported beside it, as unhandled rejections, which fail the run even under the marker: a control
+  // that does not hold (`must`, for what is true with and without the change), and whatever a case throws that is not a comparison
+  // (its `catch`). A case that runs out of time is not reported; its limit is several times what it needs.
+  // ccd's path is read from the one list of generated regions that names it.
+  // Neutral names throughout (public repository).
   const ID = 'claude-project-a';
   const UUID = 'a0000000-0000-4000-8000-000000000001';
   const OTHER = 'b0000000-0000-4000-8000-000000000002';
@@ -80,11 +175,11 @@ it.fails('a restart that names the conversation an idle session runs ends it and
       /** One ccd process: the real source, the stand-ins, then `code`. */
       const sh = (code: string): string => execFileSync('bash', ['-c',
         'src=$CCD_SRC code=$CCD_CODE; unset CCD_SRC CCD_CODE; source "$src"; FLEET_SPAWN_PINS=; source "$HOME/stubs.sh"; eval "$code"'], {
-        cwd: home, encoding: 'utf8', env: {
+        cwd: home, encoding: 'utf8', env: ghContainedEnv(home, {
           HOME: home, PATH: `${at('.local/bin')}:${hostPath}`, TMPDIR: tmpdir(), LANG: 'C.UTF-8', CCD_SRC: CCD, CCD_CODE: code,
           XDG_RUNTIME_DIR: at('no-runtime-dir'), DBUS_SESSION_BUS_ADDRESS: `unix:path=${at('no-bus')}`, CCD_MOUNTINFO: at('mountinfo'),
           CCD_CHILD_TMPDIR_SUN_MAX: '4096', CCRC_BROWSER_MCP_DEFAULT: 'on', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1',
-          GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.invalid' } }).trim();
+          GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.invalid' }, { systemd: true, tmux: true }) }).trim();
       /** One command in a subshell, as a caller runs it: its exit, and everything it said. */
       const act = (verb: string, stubs = '') => {
         const out = sh(`${stubs} ( ${verb} ) 2>&1; echo "rc=$?"`);
@@ -182,11 +277,11 @@ it.fails('a guarded restart without --fresh wakes the same conversation again an
       /** One ccd process: the real source, the stand-ins, then `code`. */
       const sh = (code: string): string => execFileSync('bash', ['-c',
         'src=$CCD_SRC code=$CCD_CODE; unset CCD_SRC CCD_CODE; source "$src"; FLEET_SPAWN_PINS=; source "$HOME/stubs.sh"; eval "$code"'], {
-        cwd: home, encoding: 'utf8', env: {
+        cwd: home, encoding: 'utf8', env: ghContainedEnv(home, {
           HOME: home, PATH: `${at('.local/bin')}:${hostPath}`, TMPDIR: tmpdir(), LANG: 'C.UTF-8', CCD_SRC: CCD, CCD_CODE: code,
           XDG_RUNTIME_DIR: at('no-runtime-dir'), DBUS_SESSION_BUS_ADDRESS: `unix:path=${at('no-bus')}`, CCD_MOUNTINFO: at('mountinfo'),
           CCD_CHILD_TMPDIR_SUN_MAX: '4096', CCRC_BROWSER_MCP_DEFAULT: 'on', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1',
-          GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.invalid' } }).trim();
+          GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.invalid' }, { systemd: true, tmux: true }) }).trim();
       /** One command in a subshell, as a caller runs it: its exit, and everything it said. */
       const act = (verb: string, stubs = '') => {
         const out = sh(`${stubs} ( ${verb} ) 2>&1; echo "rc=$?"`);
@@ -282,11 +377,11 @@ it.fails('a session that moved to another conversation after the check is refuse
       /** One ccd process: the real source, the stand-ins, then `code`. */
       const sh = (code: string): string => execFileSync('bash', ['-c',
         'src=$CCD_SRC code=$CCD_CODE; unset CCD_SRC CCD_CODE; source "$src"; FLEET_SPAWN_PINS=; source "$HOME/stubs.sh"; eval "$code"'], {
-        cwd: home, encoding: 'utf8', env: {
+        cwd: home, encoding: 'utf8', env: ghContainedEnv(home, {
           HOME: home, PATH: `${at('.local/bin')}:${hostPath}`, TMPDIR: tmpdir(), LANG: 'C.UTF-8', CCD_SRC: CCD, CCD_CODE: code,
           XDG_RUNTIME_DIR: at('no-runtime-dir'), DBUS_SESSION_BUS_ADDRESS: `unix:path=${at('no-bus')}`, CCD_MOUNTINFO: at('mountinfo'),
           CCD_CHILD_TMPDIR_SUN_MAX: '4096', CCRC_BROWSER_MCP_DEFAULT: 'on', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1',
-          GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.invalid' } }).trim();
+          GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.invalid' }, { systemd: true, tmux: true }) }).trim();
       /** One command in a subshell, as a caller runs it: its exit, and everything it said. */
       const act = (verb: string, stubs = '') => {
         const out = sh(`${stubs} ( ${verb} ) 2>&1; echo "rc=$?"`);
@@ -411,11 +506,11 @@ it.fails('a live record that is not shown to be the running process\'s own refus
       /** One ccd process: the real source, the stand-ins, then `code`. */
       const sh = (code: string): string => execFileSync('bash', ['-c',
         'src=$CCD_SRC code=$CCD_CODE; unset CCD_SRC CCD_CODE; source "$src"; FLEET_SPAWN_PINS=; source "$HOME/stubs.sh"; eval "$code"'], {
-        cwd: home, encoding: 'utf8', env: {
+        cwd: home, encoding: 'utf8', env: ghContainedEnv(home, {
           HOME: home, PATH: `${at('.local/bin')}:${hostPath}`, TMPDIR: tmpdir(), LANG: 'C.UTF-8', CCD_SRC: CCD, CCD_CODE: code,
           XDG_RUNTIME_DIR: at('no-runtime-dir'), DBUS_SESSION_BUS_ADDRESS: `unix:path=${at('no-bus')}`, CCD_MOUNTINFO: at('mountinfo'),
           CCD_CHILD_TMPDIR_SUN_MAX: '4096', CCRC_BROWSER_MCP_DEFAULT: 'on', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1',
-          GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.invalid' } }).trim();
+          GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.invalid' }, { systemd: true, tmux: true }) }).trim();
       /** One command in a subshell, as a caller runs it: its exit, and everything it said. */
       const act = (verb: string, stubs = '') => {
         const out = sh(`${stubs} ( ${verb} ) 2>&1; echo "rc=$?"`);
@@ -533,11 +628,11 @@ it.fails('a guarded restart is refused as locked while another process holds the
       /** One ccd process: the real source, the stand-ins, then `code`. */
       const sh = (code: string): string => execFileSync('bash', ['-c',
         'src=$CCD_SRC code=$CCD_CODE; unset CCD_SRC CCD_CODE; source "$src"; FLEET_SPAWN_PINS=; source "$HOME/stubs.sh"; eval "$code"'], {
-        cwd: home, encoding: 'utf8', env: {
+        cwd: home, encoding: 'utf8', env: ghContainedEnv(home, {
           HOME: home, PATH: `${at('.local/bin')}:${hostPath}`, TMPDIR: tmpdir(), LANG: 'C.UTF-8', CCD_SRC: CCD, CCD_CODE: code,
           XDG_RUNTIME_DIR: at('no-runtime-dir'), DBUS_SESSION_BUS_ADDRESS: `unix:path=${at('no-bus')}`, CCD_MOUNTINFO: at('mountinfo'),
           CCD_CHILD_TMPDIR_SUN_MAX: '4096', CCRC_BROWSER_MCP_DEFAULT: 'on', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1',
-          GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.invalid' } }).trim();
+          GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.invalid' }, { systemd: true, tmux: true }) }).trim();
       /** One command in a subshell, as a caller runs it: its exit, and everything it said. */
       const act = (verb: string, stubs = '') => {
         const out = sh(`${stubs} ( ${verb} ) 2>&1; echo "rc=$?"`);
@@ -569,7 +664,8 @@ it.fails('a guarded restart is refused as locked while another process holds the
         same: JSON.stringify(b.registry()) === JSON.stringify(was), stopped: b.calls(/kill-session|^systemctl|^launchctl|new-session/), name: b.reg('uuid') };
     };
     const b = box();
-    const holder = spawn('bash', ['-c', 'exec 9>>"$1"; flock -n 9 && : > "$2"; exec sleep 600', '_', b.at(`.cc-sessions/.conv-${ID}.lock`), b.at('holding')], { stdio: 'ignore', env: { PATH: hostPath } });
+    const holder = spawn('bash', ['-c', 'exec 9>>"$1"; flock -n 9 && : > "$2"; exec sleep 600', '_', b.at(`.cc-sessions/.conv-${ID}.lock`), b.at('holding')], { stdio: 'ignore',
+        env: ghContainedEnv(b.at('.'), { HOME: b.at('.'), PATH: hostPath }, { systemd: true, tmux: true }) });
     try {
       b.sh('for i in {1..500}; do [[ -e "$HOME/holding" ]] && break; /bin/sleep 0.02; done');
       must(existsSync(b.at('holding')), 'the other process has the lock');
@@ -644,11 +740,11 @@ it.fails('a session whose supervisor is not shown to run the updated code is ref
       /** One ccd process: the real source, the stand-ins, then `code`. */
       const sh = (code: string): string => execFileSync('bash', ['-c',
         'src=$CCD_SRC code=$CCD_CODE; unset CCD_SRC CCD_CODE; source "$src"; FLEET_SPAWN_PINS=; source "$HOME/stubs.sh"; eval "$code"'], {
-        cwd: home, encoding: 'utf8', env: {
+        cwd: home, encoding: 'utf8', env: ghContainedEnv(home, {
           HOME: home, PATH: `${at('.local/bin')}:${hostPath}`, TMPDIR: tmpdir(), LANG: 'C.UTF-8', CCD_SRC: CCD, CCD_CODE: code,
           XDG_RUNTIME_DIR: at('no-runtime-dir'), DBUS_SESSION_BUS_ADDRESS: `unix:path=${at('no-bus')}`, CCD_MOUNTINFO: at('mountinfo'),
           CCD_CHILD_TMPDIR_SUN_MAX: '4096', CCRC_BROWSER_MCP_DEFAULT: 'on', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1',
-          GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.invalid' } }).trim();
+          GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.invalid' }, { systemd: true, tmux: true }) }).trim();
       /** One command in a subshell, as a caller runs it: its exit, and everything it said. */
       const act = (verb: string, stubs = '') => {
         const out = sh(`${stubs} ( ${verb} ) 2>&1; echo "rc=$?"`);
@@ -779,11 +875,11 @@ it.fails('a writer that was delayed while it read, or that has no lock, never wr
       /** One ccd process: the real source, the stand-ins, then `code`. */
       const sh = (code: string): string => execFileSync('bash', ['-c',
         'src=$CCD_SRC code=$CCD_CODE; unset CCD_SRC CCD_CODE; source "$src"; FLEET_SPAWN_PINS=; source "$HOME/stubs.sh"; eval "$code"'], {
-        cwd: home, encoding: 'utf8', env: {
+        cwd: home, encoding: 'utf8', env: ghContainedEnv(home, {
           HOME: home, PATH: `${at('.local/bin')}:${hostPath}`, TMPDIR: tmpdir(), LANG: 'C.UTF-8', CCD_SRC: CCD, CCD_CODE: code,
           XDG_RUNTIME_DIR: at('no-runtime-dir'), DBUS_SESSION_BUS_ADDRESS: `unix:path=${at('no-bus')}`, CCD_MOUNTINFO: at('mountinfo'),
           CCD_CHILD_TMPDIR_SUN_MAX: '4096', CCRC_BROWSER_MCP_DEFAULT: 'on', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1',
-          GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.invalid' } }).trim();
+          GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.invalid' }, { systemd: true, tmux: true }) }).trim();
       /** One command in a subshell, as a caller runs it: its exit, and everything it said. */
       const act = (verb: string, stubs = '') => {
         const out = sh(`${stubs} ( ${verb} ) 2>&1; echo "rc=$?"`);
@@ -825,7 +921,8 @@ it.fails('a writer that was delayed while it read, or that has no lock, never wr
     const says = (when: string): string => `echo "${when} $(cat "$REG/${ID}.uuid")"`;
     /** Run `code` while another process holds the session's lock. `free` in it ends that process and waits until the lock is free. */
     const held = (b: ReturnType<typeof box>, code: string): string => {
-      const holder = spawn('bash', ['-c', 'exec 9>>"$1"; flock -n 9 && : > "$2"; exec sleep 600', '_', b.at(`.cc-sessions/.conv-${ID}.lock`), b.at('holding')], { stdio: 'ignore', env: { PATH: hostPath } });
+      const holder = spawn('bash', ['-c', 'exec 9>>"$1"; flock -n 9 && : > "$2"; exec sleep 600', '_', b.at(`.cc-sessions/.conv-${ID}.lock`), b.at('holding')], { stdio: 'ignore',
+        env: ghContainedEnv(b.at('.'), { HOME: b.at('.'), PATH: hostPath }, { systemd: true, tmux: true }) });
       try {
         b.sh('for i in {1..500}; do [[ -e "$HOME/holding" ]] && break; /bin/sleep 0.02; done');
         must(existsSync(b.at('holding')), 'the other process has the lock');
@@ -927,11 +1024,11 @@ it.fails('a restart whose name moved on after the start claims neither success n
       /** One ccd process: the real source, the stand-ins, then `code`. */
       const sh = (code: string): string => execFileSync('bash', ['-c',
         'src=$CCD_SRC code=$CCD_CODE; unset CCD_SRC CCD_CODE; source "$src"; FLEET_SPAWN_PINS=; source "$HOME/stubs.sh"; eval "$code"'], {
-        cwd: home, encoding: 'utf8', env: {
+        cwd: home, encoding: 'utf8', env: ghContainedEnv(home, {
           HOME: home, PATH: `${at('.local/bin')}:${hostPath}`, TMPDIR: tmpdir(), LANG: 'C.UTF-8', CCD_SRC: CCD, CCD_CODE: code,
           XDG_RUNTIME_DIR: at('no-runtime-dir'), DBUS_SESSION_BUS_ADDRESS: `unix:path=${at('no-bus')}`, CCD_MOUNTINFO: at('mountinfo'),
           CCD_CHILD_TMPDIR_SUN_MAX: '4096', CCRC_BROWSER_MCP_DEFAULT: 'on', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1',
-          GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.invalid' } }).trim();
+          GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.invalid' }, { systemd: true, tmux: true }) }).trim();
       /** One command in a subshell, as a caller runs it: its exit, and everything it said. */
       const act = (verb: string, stubs = '') => {
         const out = sh(`${stubs} ( ${verb} ) 2>&1; echo "rc=$?"`);
@@ -1067,11 +1164,11 @@ it.fails('a put-back that cannot be read back is never reported as one', () => {
       /** One ccd process: the real source, the stand-ins, then `code`. */
       const sh = (code: string): string => execFileSync('bash', ['-c',
         'src=$CCD_SRC code=$CCD_CODE; unset CCD_SRC CCD_CODE; source "$src"; FLEET_SPAWN_PINS=; source "$HOME/stubs.sh"; eval "$code"'], {
-        cwd: home, encoding: 'utf8', env: {
+        cwd: home, encoding: 'utf8', env: ghContainedEnv(home, {
           HOME: home, PATH: `${at('.local/bin')}:${hostPath}`, TMPDIR: tmpdir(), LANG: 'C.UTF-8', CCD_SRC: CCD, CCD_CODE: code,
           XDG_RUNTIME_DIR: at('no-runtime-dir'), DBUS_SESSION_BUS_ADDRESS: `unix:path=${at('no-bus')}`, CCD_MOUNTINFO: at('mountinfo'),
           CCD_CHILD_TMPDIR_SUN_MAX: '4096', CCRC_BROWSER_MCP_DEFAULT: 'on', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1',
-          GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.invalid' } }).trim();
+          GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.invalid' }, { systemd: true, tmux: true }) }).trim();
       /** One command in a subshell, as a caller runs it: its exit, and everything it said. */
       const act = (verb: string, stubs = '') => {
         const out = sh(`${stubs} ( ${verb} ) 2>&1; echo "rc=$?"`);
@@ -1203,11 +1300,11 @@ it.fails('a start with no receipt puts the old name back, does not say that it r
       /** One ccd process: the real source, the stand-ins, then `code`. */
       const sh = (code: string): string => execFileSync('bash', ['-c',
         'src=$CCD_SRC code=$CCD_CODE; unset CCD_SRC CCD_CODE; source "$src"; FLEET_SPAWN_PINS=; source "$HOME/stubs.sh"; eval "$code"'], {
-        cwd: home, encoding: 'utf8', env: {
+        cwd: home, encoding: 'utf8', env: ghContainedEnv(home, {
           HOME: home, PATH: `${at('.local/bin')}:${hostPath}`, TMPDIR: tmpdir(), LANG: 'C.UTF-8', CCD_SRC: CCD, CCD_CODE: code,
           XDG_RUNTIME_DIR: at('no-runtime-dir'), DBUS_SESSION_BUS_ADDRESS: `unix:path=${at('no-bus')}`, CCD_MOUNTINFO: at('mountinfo'),
           CCD_CHILD_TMPDIR_SUN_MAX: '4096', CCRC_BROWSER_MCP_DEFAULT: 'on', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1',
-          GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.invalid' } }).trim();
+          GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.invalid' }, { systemd: true, tmux: true }) }).trim();
       /** One command in a subshell, as a caller runs it: its exit, and everything it said. */
       const act = (verb: string, stubs = '') => {
         const out = sh(`${stubs} ( ${verb} ) 2>&1; echo "rc=$?"`);
@@ -1321,11 +1418,11 @@ it.fails('a wake that failed puts the old conversation back, asleep, and says so
       /** One ccd process: the real source, the stand-ins, then `code`. */
       const sh = (code: string): string => execFileSync('bash', ['-c',
         'src=$CCD_SRC code=$CCD_CODE; unset CCD_SRC CCD_CODE; source "$src"; FLEET_SPAWN_PINS=; source "$HOME/stubs.sh"; eval "$code"'], {
-        cwd: home, encoding: 'utf8', env: {
+        cwd: home, encoding: 'utf8', env: ghContainedEnv(home, {
           HOME: home, PATH: `${at('.local/bin')}:${hostPath}`, TMPDIR: tmpdir(), LANG: 'C.UTF-8', CCD_SRC: CCD, CCD_CODE: code,
           XDG_RUNTIME_DIR: at('no-runtime-dir'), DBUS_SESSION_BUS_ADDRESS: `unix:path=${at('no-bus')}`, CCD_MOUNTINFO: at('mountinfo'),
           CCD_CHILD_TMPDIR_SUN_MAX: '4096', CCRC_BROWSER_MCP_DEFAULT: 'on', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1',
-          GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.invalid' } }).trim();
+          GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.invalid' }, { systemd: true, tmux: true }) }).trim();
       /** One command in a subshell, as a caller runs it: its exit, and everything it said. */
       const act = (verb: string, stubs = '') => {
         const out = sh(`${stubs} ( ${verb} ) 2>&1; echo "rc=$?"`);
@@ -1435,11 +1532,11 @@ it.fails('a creation refused on its conversation\'s lock leaves nothing, and the
       /** One ccd process: the real source, the stand-ins, then `code`. */
       const sh = (code: string): string => execFileSync('bash', ['-c',
         'src=$CCD_SRC code=$CCD_CODE; unset CCD_SRC CCD_CODE; source "$src"; FLEET_SPAWN_PINS=; source "$HOME/stubs.sh"; eval "$code"'], {
-        cwd: home, encoding: 'utf8', env: {
+        cwd: home, encoding: 'utf8', env: ghContainedEnv(home, {
           HOME: home, PATH: `${at('.local/bin')}:${hostPath}`, TMPDIR: tmpdir(), LANG: 'C.UTF-8', CCD_SRC: CCD, CCD_CODE: code,
           XDG_RUNTIME_DIR: at('no-runtime-dir'), DBUS_SESSION_BUS_ADDRESS: `unix:path=${at('no-bus')}`, CCD_MOUNTINFO: at('mountinfo'),
           CCD_CHILD_TMPDIR_SUN_MAX: '4096', CCRC_BROWSER_MCP_DEFAULT: 'on', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1',
-          GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.invalid' } }).trim();
+          GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.invalid' }, { systemd: true, tmux: true }) }).trim();
       /** One command in a subshell, as a caller runs it: its exit, and everything it said. */
       const act = (verb: string, stubs = '') => {
         const out = sh(`${stubs} ( ${verb} ) 2>&1; echo "rc=$?"`);
@@ -1481,7 +1578,8 @@ it.fails('a creation refused on its conversation\'s lock leaves nothing, and the
       must(JSON.stringify(works(made(), id, verb)) === JSON.stringify(started), `${what} starts once when nobody holds the lock`);
       const b = made();
       const was = git(b);
-      const holder = spawn('bash', ['-c', 'exec 9>>"$1"; flock -n 9 && : > "$2"; exec sleep 600', '_', b.at(`.cc-sessions/.conv-${id}.lock`), b.at('holding')], { stdio: 'ignore', env: { PATH: hostPath } });
+      const holder = spawn('bash', ['-c', 'exec 9>>"$1"; flock -n 9 && : > "$2"; exec sleep 600', '_', b.at(`.cc-sessions/.conv-${id}.lock`), b.at('holding')], { stdio: 'ignore',
+        env: ghContainedEnv(b.at('.'), { HOME: b.at('.'), PATH: hostPath }, { systemd: true, tmux: true }) });
       try {
         b.sh('for i in {1..500}; do [[ -e "$HOME/holding" ]] && break; /bin/sleep 0.02; done');
         must(existsSync(b.at('holding')), `${what}: the other process has the lock`);
@@ -1558,11 +1656,11 @@ it.fails('a creation whose name cannot be written takes back what it made and no
       /** One ccd process: the real source, the stand-ins, then `code`. */
       const sh = (code: string): string => execFileSync('bash', ['-c',
         'src=$CCD_SRC code=$CCD_CODE; unset CCD_SRC CCD_CODE; source "$src"; FLEET_SPAWN_PINS=; source "$HOME/stubs.sh"; eval "$code"'], {
-        cwd: home, encoding: 'utf8', env: {
+        cwd: home, encoding: 'utf8', env: ghContainedEnv(home, {
           HOME: home, PATH: `${at('.local/bin')}:${hostPath}`, TMPDIR: tmpdir(), LANG: 'C.UTF-8', CCD_SRC: CCD, CCD_CODE: code,
           XDG_RUNTIME_DIR: at('no-runtime-dir'), DBUS_SESSION_BUS_ADDRESS: `unix:path=${at('no-bus')}`, CCD_MOUNTINFO: at('mountinfo'),
           CCD_CHILD_TMPDIR_SUN_MAX: '4096', CCRC_BROWSER_MCP_DEFAULT: 'on', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1',
-          GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.invalid' } }).trim();
+          GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.invalid' }, { systemd: true, tmux: true }) }).trim();
       /** One command in a subshell, as a caller runs it: its exit, and everything it said. */
       const act = (verb: string, stubs = '') => {
         const out = sh(`${stubs} ( ${verb} ) 2>&1; echo "rc=$?"`);
