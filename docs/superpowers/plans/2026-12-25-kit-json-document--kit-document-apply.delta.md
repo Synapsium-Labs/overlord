@@ -24,10 +24,10 @@ capability: kit-document
     - WHEN Each is previewed and applied
     - THEN Each is refused whole with its own word and its line named, and nothing is written; the unedited one plans as no change with the layer shown as kept
 - TBD-kit-masked - Read a masked line as the stored row it stands for
-  Body: The server SHALL read a line holding the mask as the one stored row it matches, comparing each field that holds the mask by its masked form and every other field exactly, and rows one masked form makes alike in the order of the read; SHALL read a masked name in a layer list only as a package the stored layer already holds; SHALL refuse a changed line, or a name added to a layer, that still holds the mask by name, saying to spell the value in full; and SHALL never write a masked value.
+  Body: The server SHALL read a line holding the mask as the one stored row it matches, comparing each field that holds the mask by its masked form and every other field exactly, apart from a source's `trusted`, which an apply may change, and rows one masked form makes alike in the order of the read; SHALL read a masked name in a layer list only as a package the stored layer already holds, and among packages one masked form makes alike only when the list holds as many as the stored layer does; SHALL refuse a line changed in any field but `trusted`, or a name added to a layer, that still holds the mask by name, saying to spell the value in full; and SHALL never write a masked value.
   code: `server/src/kit/documentRoutes.ts#registerKitDocumentRoutes`
-  Scenario: TBD-masked - A masked package name and a masked source location, in a document read from `GET`
-    - WHEN It is applied unchanged, with an unrelated source distrusted, and with a masked line changed
+  Scenario: TBD-masked - A masked package name, source name and source location, in documents read from `GET`
+    - WHEN Each is applied unchanged, with a source distrusted, a masked one included, and with a masked line changed in another field
     - THEN The first is no change, the second applies, and the third is refused by name with nothing written
   Scenario: TBD-masked-twins - Two packages of one source whose names one masked form makes alike
     - WHEN The document is applied unchanged, with an unrelated source distrusted, and with one of the two lines changed

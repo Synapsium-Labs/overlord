@@ -18,14 +18,25 @@ describe('Edit as JSON, previewed and confirmed (strict expected failures until 
     const real = { ...api };
     try {
       const doc = {
-        version: 1, storeDigest: 'a'.repeat(64), sources: [{ name: 'market-a', kind: 'github', location: 'org-a/market-a', trusted: true }],
-        packages: [{ name: 'plain-tool@market-a', source: 'market-a', version: '1.0.0' }], layers: { role: { worker: ['plain-tool@market-a'] }, project: {} },
+        version: 1, storeDigest: 'a'.repeat(64),
+        sources: [{ name: 'market-a', kind: 'github', location: 'org-a/market-a', trusted: true }, { name: 'owner-tools', kind: 'github', location: 'owner/tools', trusted: false }],
+        packages: [{ name: 'guard-tool@market-a', source: 'market-a', version: '1.0.0' }, { name: 'plain-tool@market-a', source: 'market-a', version: '1.0.0' }],
+        layers: { role: { overlord: ['guard-tool@market-a'], reviewer: [], worker: ['plain-tool@market-a'] }, project: {} },
       };
-      const edited = JSON.stringify({ ...doc, sources: [{ ...doc.sources[0], trusted: false }], layers: { role: { worker: [] }, project: {} } });
+      const edited = JSON.stringify({
+        ...doc, sources: doc.sources.map((s) => ({ ...s, trusted: !s.trusted })),
+        layers: { role: { overlord: ['guard-tool@market-a'], reviewer: ['guard-tool@market-a'], worker: [] }, project: {} },
+      });
+      // A line of every group an apply of this slice can carry. `stepUp` is false although it widens: the step-up's own dialog is not
+      // pinned here, and the page takes the answer as it is given.
       const plan = {
         planHash: 'c'.repeat(64), stepUp: false, lines: [
+          { group: 'added', path: 'layers.role.reviewer', names: ['guard-tool@market-a'], word: null, text: 'reviewer role: adds guard-tool@market-a' },
           { group: 'removed', path: 'layers.role.worker', names: ['plain-tool@market-a'], word: null, text: 'worker role: removes plain-tool@market-a' },
+          { group: 'trusted', path: 'sources.1', names: ['owner-tools'], word: null, text: 'source owner-tools: newly trusted' },
           { group: 'distrusted', path: 'sources.0', names: ['market-a'], word: null, text: 'source market-a: no longer trusted' },
+          { group: 'hook', path: 'layers.role.reviewer', names: ['guard-tool@market-a'], word: null, text: 'guard-tool@market-a carries a hook (Stop) and joins the reviewer role' },
+          { group: 'kept', path: 'layers.role.overlord', names: ['guard-tool@market-a'], word: 'overlord-hook', text: 'overlord role keeps guard-tool@market-a: overlord-hook (stored before, not written now)' },
         ],
       };
       const sent: string[][] = [];
@@ -47,7 +58,7 @@ describe('Edit as JSON, previewed and confirmed (strict expected failures until 
 
       fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
       const confirm = await screen.findByRole('button', { name: 'Confirm' });
-      for (const line of plan.lines) expect(document.body.textContent).toContain(line.text);
+      for (const line of plan.lines) expect(document.body.textContent, [line.group, 'is shown'].join(' ')).toContain(line.text);
       expect(sent.map(([call, body]) => [call, JSON.parse(body ?? '')])).toEqual([['POST /api/kit/document/plan', { text: edited }]]);
 
       fireEvent.click(confirm);
@@ -110,9 +121,53 @@ describe('Edit as JSON, previewed and confirmed (strict expected failures until 
       expect(reads, 'the page loads nothing by itself').toBe(1);
 
       fireEvent.click(load);
-      await waitFor(() => expect(page()).toContain(current.storeDigest));
+      // `project-b` is in the store's document alone: neither the operator's text nor the refusal holds it.
+      await waitFor(() => expect(page()).toContain('project-b'));
+      expect(reads, 'the kit shown was read again').toBe(2);
+      expect(page()).toContain(current.storeDigest);
       expect(page(), 'the current kit is beside the operator\'s text, never over it').toContain(own);
       expect(hashes, 'loading writes nothing').toHaveLength(2);
+    } finally {
+      cleanup();
+      Object.assign(api, real);
+    }
+  });
+
+  // @promise OVD-S282
+  it.fails('a preview refused store-moved keeps the operator\'s text, offers Load the current kit and shows nothing to confirm', async () => {
+    const real = { ...api };
+    try {
+      const doc = {
+        version: 1, storeDigest: 'a'.repeat(64), sources: [{ name: 'market-a', kind: 'github', location: 'org-a/market-a', trusted: true }],
+        packages: [{ name: 'plain-tool@market-a', source: 'market-a', version: '1.0.0' }], layers: { role: { worker: ['plain-tool@market-a'] }, project: {} },
+      };
+      const current = { ...doc, storeDigest: 'd'.repeat(64), layers: { ...doc.layers, project: { 'project-b': [] } } };
+      const own = JSON.stringify({ ...doc, layers: { role: { worker: [] }, project: {} } });
+      const calls: string[] = [];
+      Object.assign(api, createApi(vi.fn(async (input: unknown, init?: RequestInit) => {
+        const call = [init?.method ?? 'GET', String(input)].join(' ');
+        calls.push(call);
+        if (call === 'GET /api/kit/document') return Response.json({ ok: true, document: calls.length === 1 ? doc : current });
+        if (call === 'POST /api/kit/document/plan') return Response.json({ ok: false, error: 'store-moved', storeDigest: current.storeDigest }, { status: 409 });
+        return Response.json({ ok: false, error: 'not-found' }, { status: 404 });
+      }) as unknown as typeof fetch));
+      const page = (): string => [document.body.textContent, ...screen.queryAllByRole('textbox').map((b) => (b as HTMLTextAreaElement).value)].join('\n');
+      render(createElement(KitDocumentPanel));
+      fireEvent.click(screen.getByRole('button', { name: 'Edit as JSON' }));
+      const box = await screen.findByRole('textbox', { name: 'Kit document' }) as HTMLTextAreaElement;
+      await waitFor(() => expect(JSON.parse(box.value)).toEqual(doc));
+      fireEvent.change(box, { target: { value: own } });
+      fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
+
+      const load = await screen.findByRole('button', { name: 'Load the current kit' });
+      expect(page(), 'the refusal leaves the operator\'s text').toContain(own);
+      expect(screen.queryByRole('button', { name: 'Confirm' }), 'nothing was previewed').toBeNull();
+      expect(calls, 'the page loads nothing by itself').toEqual(['GET /api/kit/document', 'POST /api/kit/document/plan']);
+
+      fireEvent.click(load);
+      await waitFor(() => expect(page()).toContain('project-b'));
+      expect(page(), 'the current kit is beside the operator\'s text, never over it').toContain(own);
+      expect(calls, 'loading writes nothing').toEqual(['GET /api/kit/document', 'POST /api/kit/document/plan', 'GET /api/kit/document']);
     } finally {
       cleanup();
       Object.assign(api, real);

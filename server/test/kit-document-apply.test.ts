@@ -340,14 +340,30 @@ describe('the kit document, previewed and applied (strict expected failures unti
       expect(hookLine('review-tools@market-a')).toContain('PreToolUse');
       expect(hookLine('loose-tool@market-a')).toContain('loose-tool@market-a');
       expect(hookLine('loose-tool@market-a')).not.toContain('PreToolUse');
+      expect(hookLine('loose-tool@market-a'), 'the warning says what it warns of').toMatch(/hook/i);
+      for (const l of plan.lines) for (const name of l.names) expect(l.text, [l.group, 'names what it is about'].join(' ')).toContain(name);
 
-      const rows = () => ['kit_layers', 'kit_sources', 'kit_packages', 'kit_events'].map((t) => db.prepare(['SELECT * FROM', t].join(' ')).all());
+      const rows =() => ['kit_layers', 'kit_sources', 'kit_packages', 'kit_events'].map((t) => db.prepare(['SELECT * FROM', t].join(' ')).all());
       const before = rows();
       const apply = () => app.inject({ method: 'PUT', url: '/api/kit/document', headers: { cookie }, payload: { text, planHash: plan.planHash } });
       const asked = await apply();
       expect(asked.statusCode, asked.body).toBe(403);
       expect(asked.json()).toMatchObject({ ok: false, error: 'step-up-required' });
       expect(rows(), 'asked before anything is written').toEqual(before);
+      // Each widening asks for it alone: a name added to a stored layer, a name in a new one, and a source newly trusted.
+      for (const [what, alone] of [
+        ['a name added to a role', { ...first, layers: { ...first.layers, role: { worker: ['plain-tool@market-a', 'review-tools@market-a'] } } }],
+        ['a project layer that is new', { ...first, layers: { ...first.layers, project: { 'project-b': ['plain-tool@market-a'] } } }],
+        ['a source newly trusted', { ...first, sources: edited.sources }],
+      ] as const) {
+        const given = JSON.stringify(alone);
+        const seen = await app.inject({ method: 'POST', url: '/api/kit/document/plan', headers: { cookie }, payload: { text: given } });
+        expect(seen.json().plan, what).toMatchObject({ stepUp: true });
+        const refused = await app.inject({ method: 'PUT', url: '/api/kit/document', headers: { cookie }, payload: { text: given, planHash: (seen.json().plan as Plan).planHash } });
+        expect(refused.statusCode, [what, refused.body].join(': ')).toBe(403);
+        expect(refused.json(), what).toMatchObject({ ok: false, error: 'step-up-required' });
+        expect(rows(), what).toEqual(before);
+      }
 
       const stepUp = await app.inject({ method: 'POST', url: '/api/auth/step-up/passphrase', headers: { cookie }, payload: { passphrase: 'fixture passphrase' } });
       expect(stepUp.statusCode, stepUp.body).toBe(200);

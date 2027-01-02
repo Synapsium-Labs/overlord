@@ -259,7 +259,7 @@ describe('what the kit document doors refuse (strict expected failures until the
         const plan = planned.json().plan as { planHash: string; lines: Line[] };
         const named = plan.lines.filter((l) => l.group === 'refused');
         expect(named.map((l) => [l.path, l.names.join(','), l.word ?? '-'].join(' ')).sort(), what).toEqual(refused);
-        for (const l of named) expect(l.text, what).toContain(l.names[0]);
+        for (const l of named) for (const part of [l.names[0], l.word]) expect(l.text, [what, 'its text names it and says its word'].join(': ')).toContain(part);
         // Its own hash, and a hash of nothing: the lines answer before the preview's hash is compared. This session never steps up, and
         // some of these documents widen too, so the lines answer before the step-up is asked.
         for (const planHash of [plan.planHash, 'a'.repeat(64)]) {
@@ -370,6 +370,7 @@ describe('what the kit document doors refuse (strict expected failures until the
           { scope: 'role', key: 'worker', packages: ['moving-tool@market-a', 'plain-tool@market-a'] },
         ],
       } as SeedPlan, 'actor-a', 1)).toBe('seeded');
+      setLayer(db, { scope: 'project', key: 'project-a', packages: ['moving-tool@market-a'] }, 'actor-a', 2);
       // A worker launch uses the kit and the fleet box's package store cannot be read, which a layer nobody changes is not asked about.
       coord.setLaneArm(KIT_ROLE_LANES.worker, 'live', 1);
       let censuses = 0;
@@ -390,14 +391,16 @@ describe('what the kit document doors refuse (strict expected failures until the
         expect(planned.statusCode, planned.body).toBe(200);
         const plan = planned.json().plan as Plan;
         const res = await app.inject({ method: 'PUT', url: '/api/kit/document', headers: { cookie }, payload: { text, planHash: plan.planHash } });
-        return { said: plan.lines.map((l) => [l.group, l.path, l.names.join(','), l.word ?? '-'].join(' ')).sort(), stepUp: plan.stepUp, res };
+        return { lines: plan.lines, said: plan.lines.map((l) => [l.group, l.path, l.names.join(','), l.word ?? '-'].join(' ')).sort(), stepUp: plan.stepUp, res };
       };
       const tables = () => ['kit_layers', 'kit_sources', 'kit_packages', 'kit_events'].map((t) => db.prepare(['SELECT * FROM', t].join(' ')).all());
-      const kept = ['kept layers.role.overlord guard-tool@market-a overlord-hook', 'kept layers.role.worker moving-tool@market-a version-not-concrete'];
+      const keptWorker = 'kept layers.role.worker moving-tool@market-a version-not-concrete';
+      const kept = ['kept layers.project.project-a moving-tool@market-a version-not-concrete', 'kept layers.role.overlord guard-tool@market-a overlord-hook', keptWorker];
 
       const before = tables();
       const same = await planAndApply(await read());
       expect(same.said).toEqual(kept);
+      for (const l of same.lines) for (const part of [...l.names, String(l.word)]) expect(l.text, 'a kept line names its package and its word').toContain(part);
       expect(same.stepUp).toBe(false);
       expect(same.res.statusCode, same.res.body).toBe(200);
       expect(tables(), 'an unedited document writes nothing').toEqual(before);
@@ -413,7 +416,7 @@ describe('what the kit document doors refuse (strict expected failures until the
       const narrowed = await read();
       const refused = await planAndApply({ ...narrowed, layers: { ...narrowed.layers, role: { ...narrowed.layers.role, worker: ['moving-tool@market-a'] } } });
       expect(refused.said).toContain('refused layers.role.worker moving-tool@market-a version-not-concrete');
-      expect(refused.said).not.toContain(kept[1]);
+      expect(refused.said).not.toContain(keptWorker);
       expect(refused.res.statusCode, refused.res.body).toBe(409);
       expect(refused.res.json()).toMatchObject({ ok: false, error: 'has-refused' });
     } finally {
@@ -428,7 +431,7 @@ describe('what the kit document doors refuse (strict expected failures until the
     const apps: FastifyInstance[] = [];
     try {
       type Line = { group: string; path: string; names: string[]; word: string | null; text: string };
-      type Doc = { layers: { role: Record<string, string[]>; project: Record<string, string[]> } };
+      type Doc = { sources: { trusted: boolean }[]; layers: { role: Record<string, string[]>; project: Record<string, string[]> } };
       const staged = { v: 1, verb: 'kit-homes', ok: true, homes: [], packageStore: { state: 'read', packages: [{ name: 'plain-tool@market-a', versions: ['1.0.0'] }] } };
       let census = { ok: true, stdout: '', stderr: '' };
       const fleet = { ccdVerbs: [KIT_HOMES_CAP] as string[] };
@@ -464,7 +467,7 @@ describe('what the kit document doors refuse (strict expected failures until the
           coord.db.prepare('SELECT scope, key, packages FROM kit_layers ORDER BY scope, key').all(), coord.db.prepare('SELECT name, kind, location, trusted FROM kit_sources').all(),
           coord.db.prepare('SELECT act, detail FROM kit_events ORDER BY id').all(),
         ];
-        return { app, cookie, left };
+        return { app, cookie, db: coord.db, left };
       };
       const button = await box();
       const document = await box();
@@ -513,6 +516,9 @@ describe('what the kit document doors refuse (strict expected failures until the
           expect(byDocument.statusCode, [what, byDocument.body].join(': ')).toBe(200);
           expect(refused, what).toEqual([]);
           expect([byButton.json().widened, plan.stepUp], what).toEqual([c.widens, c.widens]);
+          // `guard-tool` is the one package with a hook: it is warned of where it joins a layer, never where the layer held it already.
+          const joins = c.packages.filter((n) => n === 'guard-tool@market-a' && !(doc.layers[c.scope][c.key] ?? []).includes(n));
+          expect(plan.lines.filter((l) => l.group === 'hook').map((l) => l.names.join(',')), what).toEqual(joins);
           expect(button.left(), what).not.toEqual(before);
         } else {
           const said = byButton.json() as { error: string; packages?: string[]; gaps?: { name: string }[] };
@@ -526,6 +532,40 @@ describe('what the kit document doors refuse (strict expected failures until the
         }
         expect(document.left(), what).toEqual(button.left());
       }
+
+      // Two layers of one document each need the package store, and one apply judges both by one reading of it.
+      census = good;
+      fleet.ccdVerbs = [KIT_HOMES_CAP];
+      const { app, cookie, db } = document;
+      const applied = async (edit: (doc: Doc) => object) => {
+        const doc = (await app.inject({ method: 'GET', url: '/api/kit/document', headers: { cookie } })).json().document as Doc;
+        const text = JSON.stringify({ ...doc, ...edit(doc) });
+        const planned = await app.inject({ method: 'POST', url: '/api/kit/document/plan', headers: { cookie }, payload: { text } });
+        expect(planned.statusCode, planned.body).toBe(200);
+        censuses = 0;
+        const res = await app.inject({ method: 'PUT', url: '/api/kit/document', headers: { cookie }, payload: { text, planHash: planned.json().plan.planHash } });
+        expect(res.statusCode, res.body).toBe(200);
+      };
+      await applied((doc) => ({ layers: { ...doc.layers, project: { ...doc.layers.project, 'project-a': ['plain-tool@market-a'], 'project-b': ['plain-tool@market-a'] } } }));
+      expect(censuses, 'two layers, one reading').toBe(1);
+
+      // Who and when: between two writes of the buttons in one session, the document's carry the same actor and a time between theirs.
+      const press = async (packages: string[]) => {
+        const res = await app.inject({ method: 'PUT', url: '/api/kit/layers/project/project-a', headers: { cookie }, payload: { packages } });
+        expect(res.statusCode, res.body).toBe(200);
+        return kitEvents(db, 1)[0];
+      };
+      const first = await press([]);
+      await applied((doc) => ({ sources: doc.sources.map((s) => ({ ...s, trusted: false })), layers: { ...doc.layers, project: { ...doc.layers.project, 'project-b': [] } } }));
+      const mine = kitEvents(db, 2);
+      const last = await press(['ccrc-linear']);
+      expect(mine.map((e) => e.act).sort()).toEqual(['layer', 'trust']);
+      const stamps = [
+        ...mine.map((e) => [e.actor, e.at]), ...db.prepare("SELECT updatedBy, updatedAt FROM kit_layers WHERE key = 'project-b'").all().map((r) => Object.values(r)),
+        ...db.prepare('SELECT changedBy, changedAt FROM kit_sources').all().map((r) => Object.values(r)),
+      ];
+      expect(stamps.map(([actor]) => actor)).toEqual([first?.actor, first?.actor, first?.actor, first?.actor]);
+      for (const [, at] of stamps) expect([Number(at) >= Number(first?.at), Number(at) <= Number(last?.at)], String(at)).toEqual([true, true]);
     } finally {
       for (const a of apps) await a.close();
       rmSync(root, { recursive: true, force: true });
