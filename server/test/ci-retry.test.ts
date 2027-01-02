@@ -219,15 +219,16 @@ describe('the CLI the shard steps call', () => {
       '--run-out', runOut, '--quarantine', quarantine, '--today', TODAY], pkg);
     expect(r.status, r.stderr).toBe(0);
     expect(readFileSync(runOut, 'utf8')).toBe('test/a.test.ts\ntest/old.test.ts\n');
-    expect(r.out).toEqual({ files: 'test/flaky.test.ts', exclude: '--exclude test/flaky.test.ts' });
+    expect(r.out).toEqual({ files: 'test/flaky.test.ts', timing: '', exclude: '--exclude test/flaky.test.ts' });
     // a shard whose list holds no quarantined file runs it all and quarantines nothing
     const s = cli(['quarantine', '--package', 'server', '--files', 'test/a.test.ts', '--run-out', runOut, '--quarantine', quarantine, '--today', TODAY], pkg);
     expect(readFileSync(runOut, 'utf8')).toBe('test/a.test.ts\n');
-    expect(s.out).toEqual({ files: '', exclude: '' });
+    expect(s.out).toEqual({ files: '', timing: '', exclude: '' });
     // the pwa suite takes its own package's entries, as excludes
     const p = cli(['quarantine', '--package', 'pwa', '--quarantine', quarantine, '--today', TODAY], pkg);
-    expect(p.out).toEqual({ files: 'test/ui.test.tsx', exclude: '--exclude test/ui.test.tsx' });
-    expect(cli(['quarantine', '--package', 'browser', '--quarantine', quarantine, '--today', TODAY], pkg).out).toEqual({ files: '', exclude: '' });
+    expect(p.out).toEqual({ files: 'test/ui.test.tsx', timing: '', exclude: '--exclude test/ui.test.tsx' });
+    // the browser suite has no entry here; what its own timing list adds is held in ci-browser-timing.test.ts
+    expect(cli(['quarantine', '--package', 'browser', '--quarantine', quarantine, '--today', TODAY], pkg).out.files).toBe('');
   });
 
   it('plan: a merge-queue run retries its failed files; a pull request is red and exits 1', () => {

@@ -186,8 +186,8 @@ function clamp(n, lo, hi) {
  * files and `vitestShard: "i/n"` (vitest's own hash-partitioned
  * `--shard`). Empty `files` -> `[]`.
  *
- * `solo` (D-9878): the files a shard runs ALONE after its Test step, the quarantined ones (`quarantine.mjs`'s
- * `quarantinedFiles`). A shard's wall time is its load over `workers`, because Test runs `workers` files at once; a
+ * `solo` (D-9878): the files a shard runs ALONE after its Test step, the quarantined and the timing ones (`timing.mjs`'s
+ * `soloFiles`). A shard's wall time is its load over `workers`, because Test runs `workers` files at once; a
  * solo file holds the runner for its whole duration with nothing beside it, so it is charged `duration · workers`.
  * Charged at its plain duration, a quarantined file of 651 s (session-hook-atcmd-linear, the last time recorded for it,
  * 2026-12-14) costs its shard about 325 s of plan and 651 s of wall; and once its time had left `testtimes` (a

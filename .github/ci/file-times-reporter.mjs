@@ -20,28 +20,42 @@
 // vitest's `testModule.state()`, so one reporter writes both the times and what `retry.mjs` retries. A state vitest
 // names otherwise (`pending`, `queued`), or a module with no `state()`, reads as `fail`: a file that did not finish is
 // never taken for a pass. Older readers ignore the field; `durationsFromVitestJson` reads only the times.
+//
+// With `CCRC_CASE_STATES=1` each entry also carries `cases`, every case's `{ name, state }` in the same three states, the
+// name being vitest's full one (its suites and title joined by " > "). The server shards' Timing step asks for it, so
+// its judge can tell a named case that passed from one that was skipped inside a passing file (issue #3589).
 
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
-/** @param {{ state?: () => string }} testModule @returns {'pass' | 'fail' | 'skip'} */
+/** @typedef {'pass' | 'fail' | 'skip'} State */
+
+/** @param {string} s vitest's word @returns {State} */
+const stateOf = (s) => (s === 'passed' ? 'pass' : s === 'skipped' ? 'skip' : 'fail');
+
+/** @param {{ state?: () => string }} testModule @returns {State} */
 export function fileState(testModule) {
-  const s = typeof testModule.state === 'function' ? testModule.state() : '';
-  return s === 'passed' ? 'pass' : s === 'skipped' ? 'skip' : 'fail';
+  return stateOf(typeof testModule.state === 'function' ? testModule.state() : '');
 }
+
+/** @param {{ allTests: () => Iterable<{ fullName: string, result: () => { state: string } }> }} children */
+const caseStates = (children) => [...children.allTests()].map((t) => ({ name: t.fullName, state: stateOf(t.result().state) }));
 
 export default class FileTimesReporter {
   constructor() {
-    /** @type {Array<{ name: string, startTime: number, endTime: number, wallMs: number, state: 'pass' | 'fail' | 'skip' }>} */
+    /** @type {Array<{ name: string, startTime: number, endTime: number, wallMs: number, state: State, cases?: Array<{ name: string, state: State }> }>} */
     this.results = [];
   }
 
-  /** @param {{ moduleId: string, state?: () => string, diagnostic: () => { environmentSetupDuration: number, prepareDuration: number, setupDuration: number, collectDuration: number, duration: number } }} testModule */
+  /** @param {{ moduleId: string, state?: () => string, children?: any, diagnostic: () => { environmentSetupDuration: number, prepareDuration: number, setupDuration: number, collectDuration: number, duration: number } }} testModule */
   onTestModuleEnd(testModule) {
     const d = testModule.diagnostic();
     const wallMs = d.environmentSetupDuration + d.prepareDuration + d.setupDuration + d.collectDuration + d.duration;
     const endTime = Date.now();
-    this.results.push({ name: testModule.moduleId, startTime: endTime - wallMs, endTime, wallMs, state: fileState(testModule) });
+    this.results.push({
+      name: testModule.moduleId, startTime: endTime - wallMs, endTime, wallMs, state: fileState(testModule),
+      ...(process.env.CCRC_CASE_STATES === '1' ? { cases: caseStates(testModule.children) } : {}),
+    });
     this.write();
   }
 

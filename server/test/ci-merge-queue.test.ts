@@ -266,7 +266,7 @@ describe('ci.yml and the merge queue (landing-order stage 2, on CI selection\'s 
     expect(liveSteps.sort(), 'the queue liveness step, whole, once per long required job')
       .toEqual(['browser-pwa', 'build-pwa', 'deps', 'node-floor', 'pwa-shard', 'pwa-static', 'server-shard', 'server-typecheck', 'test']);
     // Fast-merge plan PR 1: the growth check sees the queue base in every step of server-shard that runs the suite.
-    expect(shardBase, 'server-shard hands the growth check the queue base on its three vitest steps').toBe(3);
+    expect(shardBase, 'server-shard hands the growth check the queue base on its four vitest steps').toBe(4);
     expect(retryGuards.sort(), 'the flake retry guard, once in each test shard').toEqual(['browser-pwa', 'pwa-shard', 'server-shard']);
   });
 
@@ -283,9 +283,9 @@ describe('ci.yml and the merge queue (landing-order stage 2, on CI selection\'s 
     expect(stepsOf.length, 'parsed no steps of server-shard').toBeGreaterThan(0);
     const holders = stepsOf.filter((st) => st.includes(QUEUE_BASE_ENV_LINE));
     // Fast-merge plan PR 1: the Test step, the retry of its failed files and the quarantined files each run the suite,
-    // and a retried growth check must measure against the same parent.
+    // and a retried growth check must measure against the same parent. The timing files' step runs it too (issue #3589).
     expect(holders.map((st) => st[0]), 'server-shard carries the queue base on exactly its vitest steps')
-      .toEqual(['      - name: Test', '      - name: Retry failed files once', '      - name: Quarantined files']);
+      .toEqual(['      - name: Test', '      - name: Retry failed files once', '      - name: Timing', '      - name: Quarantined files']);
     const runsVitest = stepsOf.filter((st) => st.includes('        run: |') && /\.\/node_modules\/\.bin\/vitest run /.test(st.slice(st.indexOf('        run: |') + 1).join('\n')));
     expect(runsVitest.map((st) => st[0]), 'a server-shard step runs vitest without the queue base').toEqual(holders.map((st) => st[0]));
     for (const step of holders) {
