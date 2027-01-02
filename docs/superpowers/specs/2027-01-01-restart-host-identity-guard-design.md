@@ -246,19 +246,19 @@ RNCK-7 (lose nothing when a session is renewed) is the nearest requirement, but 
 
 | Scenario | Given | When | Then |
 |---|---|---|---|
-| TBD-restart-named-conversation | An idle session runs the conversation the caller names | The guarded restart runs | That conversation ends, one new conversation starts, and the restart reports success |
-| TBD-restart-other-refused | The session moved to another conversation after the caller checked it, in the registry or in the live process | The guarded restart runs | It is refused, and the session, its unit, its journal and its registry entry are unchanged |
-| TBD-restart-plain-resumed | An idle session runs the conversation the caller names | The guarded restart runs without `--fresh` | That conversation is woken again, and the restart reports success without a receipt and without claiming one |
-| TBD-restart-record-unproven | The live process's record names another process, carries an older start time, carries one that is not a string, has none, or is cut short | The guarded restart runs | It is refused as unread, and nothing is stopped or started |
-| TBD-restart-lock-refused | Another process holds the session's conversation lock for longer than the wait | The guarded restart runs | It is refused as locked, and nothing is touched |
-| TBD-restart-old-supervisor | The session has no supervisor, or its supervisor was started before the update, or is not shown to be running the updated code | The guarded restart runs | It is refused as locked, and nothing is touched |
-| TBD-late-writer-skips | A supervisor tick is delayed while it reads, and the session's name or the tick's source changes meanwhile | The tick goes on | It writes nothing and keeps no operator choice, and the newer name stands |
-| TBD-restart-name-moved | The new conversation was started, and the registry then names another one | The restart gives its answer | It reports neither success nor a put-back, changes nothing more, and tells a guarded caller never to try again |
-| TBD-restart-put-back-unproven | The new conversation has no receipt, or its wake failed, and the old name, the old account or the sleep cannot be proven back | The restart gives its answer | It does not say that the old name is back, and tells a guarded caller never to try again |
-| TBD-restart-back-retry | The new conversation has no receipt, and the old name was read back | The restart gives its answer | It says that the registry names the old conversation again, does not say that it runs, and the caller may try again |
-| TBD-restart-back-asleep | The wake failed, and the old name was read back with the session asleep | The restart gives its answer | It says that the old conversation is back and asleep, and the renewal ends with no second try |
-| TBD-create-refused-retries | A new workspace, or a new session, is refused because its conversation lock is held | The lock is released and the same command runs again | It succeeds, and the session starts once |
-| TBD-create-undone | The name of a new workspace, or of a new session, cannot be written after the rest was made | The command gives its answer | What this call made is gone, nothing it did not make is touched, and the same command succeeds once the cause is gone |
+| TBD-checked-named | An idle session runs the conversation the caller names | The guarded restart runs | That conversation ends, one new conversation starts, and the restart reports success |
+| TBD-checked-other | The session moved to another conversation after the caller checked it, in the registry or in the live process | The guarded restart runs | It is refused, and the session, its unit, its journal and its registry entry are unchanged |
+| TBD-checked-resumed | An idle session runs the conversation the caller names, and is to be resumed | The guarded restart runs without `--fresh` | That conversation is woken again, and the restart reports success without a receipt and without claiming one |
+| TBD-checked-record | The live process's record is another process's, has an older, missing or malformed start time, or is cut short | The guarded restart runs | It is refused as unread, and nothing is stopped or started |
+| TBD-checked-lock | Another process holds the session's conversation lock for longer than the wait | The guarded restart runs | It is refused as locked, and nothing is touched |
+| TBD-checked-supervisor | The session has no supervisor, or one not shown to have been started on the updated code | The guarded restart runs | It is refused as locked, and nothing is touched |
+| TBD-late-tick-skips | A supervisor tick is delayed while it reads, and the session's name or the tick's source changes meanwhile | The tick goes on | It writes nothing and keeps no operator choice, and the newer name stands |
+| TBD-checked-moved | The new conversation was started, and the registry then names another one | The restart gives its answer | It reports neither success nor a put-back, changes nothing more, and tells a guarded caller never to try again |
+| TBD-checked-back-unproven | The new conversation has no receipt, or its wake failed, and the old state cannot be proven back | The restart gives its answer | It does not say that the old name is back, and tells a guarded caller never to try again |
+| TBD-checked-back-retry | The new conversation has no receipt, and the old name was read back | The restart gives its answer | It says that the registry names the old conversation again, does not say that it runs, and the caller may try again |
+| TBD-checked-back-asleep | The wake failed, and the old name was read back with the session asleep | The restart gives its answer | It says that the old conversation is back and asleep, and the renewal ends with no second try |
+| TBD-creation-refused | A new workspace, or a new session, is refused because its conversation lock is held | The lock is released and the same command runs again | It succeeds, and the session starts once |
+| TBD-creation-undone | The name of a new workspace, or of a new session, cannot be written after the rest was made | The command gives its answer | What this call made is gone, nothing it did not make is touched, and the same command succeeds once the cause is gone |
 
 ## 7. Tests
 

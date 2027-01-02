@@ -8,7 +8,7 @@ Live renewal stays off, and no server code sends the new flag.
 
 ```horkos-slices
 slice: restart-identity
-  scenarios: TBD-restart-named-conversation, TBD-restart-plain-resumed, TBD-restart-other-refused, TBD-restart-record-unproven, TBD-restart-lock-refused, TBD-restart-old-supervisor, TBD-late-writer-skips, TBD-restart-name-moved, TBD-restart-put-back-unproven, TBD-restart-back-retry, TBD-restart-back-asleep, TBD-create-refused-retries, TBD-create-undone
+  scenarios: TBD-checked-named, TBD-checked-resumed, TBD-checked-other, TBD-checked-record, TBD-checked-lock, TBD-checked-supervisor, TBD-late-tick-skips, TBD-checked-moved, TBD-checked-back-unproven, TBD-checked-back-retry, TBD-checked-back-asleep, TBD-creation-refused, TBD-creation-undone
 ```
 
 ## Delivery
