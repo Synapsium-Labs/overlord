@@ -77,7 +77,7 @@ describe('a preview as the panel reads it', () => {
 
   it('a text that is no document lists each problem by its path in words, and counts the rest', () => {
     const problems = KIT_DOCUMENT_REFUSALS.map((word, i) => ({ path: i === 0 ? '' : `sources.${i}`, word }));
-    const read = readPreviewAnswer(400, { ok: false, error: 'bad-document', problems, more: 7 });
+    const read = readPreviewAnswer(400, { ok: false, error: 'bad-document', problems, total: problems.length + 7 });
     expect(read.said).toBe(DW.problems);
     expect(read.problems.length).toBe(KIT_DOCUMENT_REFUSALS.length + 1);
     expect(read.problems[1]).toMatch(/^sources\.1: /);

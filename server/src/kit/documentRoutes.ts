@@ -72,7 +72,7 @@ export function registerKitDocumentRoutes(app: FastifyInstance, deps: KitDocumen
   const planOf = async (reply: FastifyReply, text: string): Promise<{ db: DatabaseSync; document: KitDocument; planned: KitDocumentPlanned } | null> => {
     const given = readKitDocument(text);
     if (!given.ok) {
-      refuseRoute(reply, 'bad-document', { problems: given.problems, ...(given.more === undefined ? {} : { more: given.more }) });
+      refuseRoute(reply, 'bad-document', { problems: given.problems, total: given.total ?? given.problems.length });
       return null;
     }
     const { document } = given;

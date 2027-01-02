@@ -25,6 +25,7 @@ Choose **Read the document again** after changing the kit elsewhere on the page.
 - If the kit changed after the document was read, nothing is applied and your text stays. Choose **Load the current kit** to see the kit as it stands beside your text. Copy what you want to keep from your text, choose **Replace my text with the kit shown**, then make your change again.
 - If what the document would do changed after the preview, the new preview is shown for you to confirm.
 - A masked value may stay as it is on its own line. To add a masked package to another layer, write its name in full.
+- A text that is not a kit document has each of its problems listed by where it is. The first 100 are listed, then how many more there are. A very long place name is cut and ends in **…**.
 - A text over 256 KiB cannot be previewed. A kit that large can still be read and copied.
 - Changing the kit needs sign-in to be on. Installing a package from the document is not available yet.
 

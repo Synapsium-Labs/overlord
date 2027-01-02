@@ -192,8 +192,8 @@ describe('the reader: a bounded answer', () => {
     expect(many.problems.length).toBe(KIT_DOCUMENT_MAX_PROBLEMS);
     const perLine = readKitDocument(empties(1));
     if (perLine.ok) throw new Error('read');
-    expect(perLine.more).toBeUndefined();
-    expect(many.problems.length + many.more!).toBe(50_000 * perLine.problems.length);
+    expect(perLine.total).toBeUndefined();
+    expect(many.total).toBe(50_000 * perLine.problems.length);
   });
 
   it('cuts a path that holds a long key of the text', () => {

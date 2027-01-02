@@ -5,7 +5,7 @@ import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { CENSUS_PARTS, type CensusHome, type KitPackage, type PackageStoreState, type SeedPlan } from '../../shared/kit.js';
-import type { KitDocument, KitDocumentPlan } from '../../shared/kitDocument.js';
+import type { KitDocument, KitDocumentPlan, KitDocumentProblem } from '../../shared/kitDocument.js';
 import { gateActorOf } from '../src/accounts/audit.js';
 import type { AccountGate, AccountGateAsk } from '../src/accounts/gate.js';
 import { SHAPE_ONLY_MASKER } from '../src/accounts/mask.js';
@@ -46,8 +46,8 @@ export interface DocRig {
   /** Run as the census is asked, before it answers: what moves while the door waits. */
   meanwhile: () => void;
   readonly read: () => Promise<KitDocument>;
-  readonly plan: (doc: unknown) => Promise<{ status: number; body: { ok: boolean; error?: string; plan: KitDocumentPlan; storeDigest?: string } }>;
-  readonly apply: (doc: unknown, planHash: string) => Promise<{ status: number; body: { ok: boolean; error?: string; plan: KitDocumentPlan; storeDigest?: string } }>;
+  readonly plan: (doc: unknown) => Promise<{ status: number; body: { ok: boolean; error?: string; plan: KitDocumentPlan; storeDigest?: string; problems: readonly KitDocumentProblem[]; total?: number } }>;
+  readonly apply: (doc: unknown, planHash: string) => Promise<{ status: number; body: { ok: boolean; error?: string; plan: KitDocumentPlan; storeDigest?: string; problems: readonly KitDocumentProblem[]; total?: number } }>;
   /** Every row of the kit's tables. */
   readonly tables: () => unknown[];
 }

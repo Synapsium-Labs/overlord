@@ -62,6 +62,26 @@ describe('the document doors', () => {
     expect(r.db.prepare('SELECT COUNT(*) AS n FROM kit_installs').get()).toEqual({ n: 0 });
   });
 
+  it('of 101 problems names 100 and answers the total, at the preview and the apply, and writes nothing', async () => {
+    const r = rig();
+    const before = r.tables();
+    for (const n of [100, 101]) {
+      const text = { ...await r.read(), ...Object.fromEntries(Array.from({ length: n }, (_, i) => [`field-${i}`, 1])) };
+      for (const res of [await r.plan(text), await r.apply(text, 'c'.repeat(64))]) {
+        expect([res.status, res.body.error, res.body.problems.length, res.body.total]).toEqual([400, 'bad-document', 100, n]);
+      }
+    }
+    expect(r.tables()).toEqual(before);
+  });
+
+  it('a key written twice is refused at that key before the store is asked', async () => {
+    const r = rig();
+    const text = JSON.stringify({ ...await r.read(), storeDigest: 'f'.repeat(64) }).replace('"layers":', '"layers":{},"layers":');
+    for (const res of [await r.plan(text), await r.apply(text, 'c'.repeat(64))]) {
+      expect([res.status, res.body.error, res.body.problems]).toEqual([400, 'bad-document', [{ path: 'layers', word: 'bad-document' }]]);
+    }
+  });
+
   it('the apply asks the gate first with no step-up, and again with the plan\'s own, and records that gate\'s actor and the clock', async () => {
     const r = rig();
     const narrow = role(await r.read(), 'worker', []);

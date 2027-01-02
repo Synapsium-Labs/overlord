@@ -139,7 +139,8 @@ function problemsOutcomeOf(body: Record<string, unknown>): DocumentOutcome {
     const why = isOneOf(KIT_DOCUMENT_REFUSALS, p['word']) ? PROBLEM_WORDS[p['word']] : 'the server refused this.';
     return typeof p['path'] === 'string' && p['path'] !== '' ? `${p['path']}: ${why}` : `The whole text: ${why}`;
   });
-  return outcome(DOCUMENT_WORDS.problems, { problems: isCount(body['more']) && body['more'] > 0 ? [...problems, DOCUMENT_WORDS.moreProblems(body['more'])] : problems });
+  const more = isCount(body['total']) ? body['total'] - given.length : 0;
+  return outcome(DOCUMENT_WORDS.problems, { problems: more > 0 ? [...problems, DOCUMENT_WORDS.moreProblems(more)] : problems });
 }
 
 /** A refusal both doors can answer, or null for a body with no word this console reads that way. */

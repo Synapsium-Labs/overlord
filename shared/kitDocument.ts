@@ -66,11 +66,11 @@ export interface KitDocumentProblem {
   readonly path: string;
   readonly word: KitDocumentWord;
 }
-/** A refused text names at most `KIT_DOCUMENT_MAX_PROBLEMS` of its problems, the first in the reader's order; `more` is how many it
- *  found past those, and is absent when there are none. */
+/** A refused text names at most `KIT_DOCUMENT_MAX_PROBLEMS` of its problems, the first in the reader's order; `total` is how many it
+ *  found, and is absent when it named them all. */
 export type KitDocumentRead =
   | { readonly ok: true; readonly document: KitDocument }
-  | { readonly ok: false; readonly problems: readonly KitDocumentProblem[]; readonly more?: number };
+  | { readonly ok: false; readonly problems: readonly KitDocumentProblem[]; readonly total?: number };
 /** The most problems one answer names (a text under the size limit can hold 240,000), and the longest path it names one by: a path
  *  holds the text's own keys, and one long key would otherwise be repeated by every problem under it. */
 export const KIT_DOCUMENT_MAX_PROBLEMS = 100;
@@ -120,10 +120,10 @@ const problemOf = (path: string, word: KitDocumentWord): KitDocumentProblem =>
 /** Collects the problems of one text, each under its path: the first `KIT_DOCUMENT_MAX_PROBLEMS` by name, the rest by count. */
 class Problems {
   readonly list: KitDocumentProblem[] = [];
-  more = 0;
+  total = 0;
   add(path: string, word: KitDocumentWord): void {
+    this.total++;
     if (this.list.length < KIT_DOCUMENT_MAX_PROBLEMS) this.list.push(problemOf(path, word));
-    else this.more++;
   }
 
   /** The object at `path` holds exactly these keys: each absent one and each other one is its own problem. */
@@ -256,5 +256,5 @@ export function judgeKitDocument(doc: unknown): KitDocumentRead {
   if (Object.hasOwn(doc, 'packages')) readLines(p, 'packages', doc['packages'], (at, o) => readPackage(p, at, o));
   if (Object.hasOwn(doc, 'layers')) readLayers(p, doc['layers']);
   if (p.list.length === 0) return { ok: true, document: doc as unknown as KitDocument };
-  return { ok: false, problems: p.list, ...(p.more === 0 ? {} : { more: p.more }) };
+  return { ok: false, problems: p.list, ...(p.total === p.list.length ? {} : { total: p.total }) };
 }
