@@ -1793,7 +1793,8 @@ exempt-but-authenticated GETs among them (`/api/runs`, `/api/runs/:id/items`,
 `/api/runs/:id`, `/api/runs/:id/record`, `/api/runs/:id/signals`, `/api/feed`, `/api/lifecycle`, `/api/peers`, `/api/claims`,
 `/api/asks`, `/api/pools/epoch`, `/api/updates/intent/:nodeId`, `/api/testbox`, `/api/testbox/frames`, `/api/programmes/:slug/goals`, `/api/programmes/:slug/plan`, `/api/landing`,
 `/api/programmes/:slug/history`, `/api/sessions/:id/programme`, `/api/acts`, `/api/sessions/:id/work-state`, `/api/settings`
-(the settings document, read by the console's Edit as JSON page, and by the settings CLI once settings wave S6 adds it), and the
+(the settings document, read by the console's Edit as JSON page, and by the settings CLI once settings wave S6 adds it),
+`/api/kit/document` (the kit as one JSON document, read by the Kit page and by `overlord kit show`), and the
 one POST of the kind, `/api/testbox/tools-sync`) take a live session
 cookie **or** the token, which is how a coordinator reads its own wave ledger from
 the fleet host), `POST /api/token/claim` (the box token's claim door, which
@@ -4233,6 +4234,11 @@ extra, or Unmeasured), the **Layers** with **Add** and **Remove** per package, e
 **Trust** or **Stop trusting** (a session given a package from a source you do not trust is refused its kit), and,
 until the store is seeded, **Apply the seed**, which starts it from what the account homes hold today. Applying the
 seed, adding a package and trusting a source take the step-up.
+
+**Edit as JSON**, at the foot of the page, shows the whole kit as one JSON document: every source, package and layer, names
+and versions only, with **Copy**. For now it only reads; changing the kit by editing the document is in progress.
+**`overlord kit show`** prints the same document in a terminal on the fleet box. It writes nothing, and any session may run it.
+A value Overlord recognises as a secret is masked in both. With a server from before this, both say that the server is older.
 
 **Kit at launch** is one shadow lane per role: in shadow the fleet box records what each launch would carry and the
 session starts as before, with its account home's own plugins; live, it starts with the kit alone. **`overlord run`**

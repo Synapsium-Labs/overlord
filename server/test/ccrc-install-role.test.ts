@@ -13,7 +13,7 @@ import { assertNoRealTool } from './containedTools.js';
 import { describeLinux, itLinux } from './platformFixtures.js';
 import { installFixtureTree } from './installTreeFixture.js';
 import { assertSpineFrontContained, SPINE_CONTAINMENT_PROBE, spineRunCalls, GPT_LANE_BINS } from './codexLaneFixture.js';
-import { here, REPO, LANE_BINS_IN_LINE, BASH, treeRoot, placed, freshBox, ccrcEnv, runInstall, itInstalls, read, dotCcrc, mtime, gitInit, unitDir, UNIT_FILES, systemctlCalls, FLEET_URL, FLEET_TOKEN, runInstallTty, type Result } from './ccrc-installFixture.js';
+import { here, REPO, LANE_BINS_IN_LINE, BASH, treeRoot, placed, freshBox, ccrcEnv, runInstall, itInstalls, read, dotCcrc, mtime, gitInit, unitDir, UNIT_FILES, systemctlCalls, FLEET_URL, FLEET_TOKEN, runInstallTty, INSTALL_TTY_HOOK_MS, type Result } from './ccrc-installFixture.js';
 
 removeTmpFixturesEachTest();
 
@@ -22,15 +22,16 @@ describe('ccrc install --role: the fleet lane (Stage 4, Task 5)', () => {
    *  re-run test at the bottom runs against the same box, LAST, so nothing
    *  here reads state it rewrote.
    *
-   *  LAZY, not a module-scope IIFE, and the difference is the pty's own 19s
-   *  guard: the earlier describes run whole installs through `spawnSync` AT
-   *  MODULE SCOPE, which blocks the event loop for the better part of a
-   *  minute — an eagerly-started pty child would sit unanswered (its onData
-   *  never runs) until the guard fires the moment the loop unblocks. First
-   *  `await` starts the run, inside a test, where the loop is free. */
+   *  LAZY, not a module-scope IIFE, and the difference is the pty's own
+   *  guard (`INSTALL_TTY_GUARD_MS`): a describe that runs whole installs
+   *  through `spawnSync` AT MODULE SCOPE blocks the event loop while the file
+   *  is collected — an eagerly-started pty child would sit unanswered (its
+   *  onData never runs) until the guard fires the moment the loop unblocks.
+   *  The second `beforeAll` below starts the run: hooks run only after the
+   *  whole file is collected, so the loop is free there. */
   let fleetRun: Promise<{ home: string; r: Result }> | undefined;
   // Every case reads this one home, so it is made in a beforeAll, before the first case's mark:
-  // removeTmpFixturesEachTest leaves it to the end-of-file sweep. The install itself still starts lazily, in a case.
+  // removeTmpFixturesEachTest leaves it to the end-of-file sweep.
   let fleetHome = '';
   beforeAll(() => { fleetHome = freshBox('ccrc-install-role-fleet-'); }, scaled(60_000));
   const fleet = (): Promise<{ home: string; r: Result }> => (fleetRun ??= (async () => {
@@ -39,6 +40,8 @@ describe('ccrc install --role: the fleet lane (Stage 4, Task 5)', () => {
     const r = await runInstallTty(home, ['install', '--role', 'fleet'], [FLEET_URL, FLEET_TOKEN]);
     return { home, r };
   })());
+  // The run is awaited here, under a bound above the pty's guard, so no case waits for it whichever runs first (#6067).
+  beforeAll(async () => { await fleet(); }, INSTALL_TTY_HOOK_MS);
 
   it('the run this describe measures succeeded, ending with doctor at exit 0', async () => {
     const { r } = await fleet();

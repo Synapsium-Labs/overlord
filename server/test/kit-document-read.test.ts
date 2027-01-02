@@ -36,7 +36,7 @@ import { systemTimePorts } from '../src/time/system.js';
 
 describe('GET /api/kit/document (strict expected failures until the implementation pull request)', () => {
   // @promise OVD-S229
-  it.fails('answers the whole store as version 1 to a session or the box token, as the Kit screen reads it', async () => {
+  it('answers the whole store as version 1 to a session or the box token, as the Kit screen reads it', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'ccrc-kit-doc-whole-'));
     const apps: FastifyInstance[] = [];
     try {
@@ -129,7 +129,7 @@ process.stdout.write(JSON.stringify(readKitDocument(readFileSync(${JSON.stringif
   }, 120_000);
 
   // @promise OVD-S229
-  it.fails('its digest ignores layer order, moves on every store fact, and stands still for everything else', async () => {
+  it('its digest ignores layer order, moves on every store fact, and stands still for everything else', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'ccrc-kit-doc-digest-'));
     const apps: FastifyInstance[] = [];
     try {
@@ -232,7 +232,7 @@ process.stdout.write(JSON.stringify(readKitDocument(readFileSync(${JSON.stringif
   }, 60_000);
 
   // @promise OVD-S229
-  it.fails('is masked like every kit read, on its string values only, never on a layer key', async () => {
+  it('is masked like every kit read, on its string values only, never on a layer key', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'ccrc-kit-doc-mask-'));
     const apps: FastifyInstance[] = [];
     try {
@@ -276,7 +276,7 @@ process.stdout.write(JSON.stringify(readKitDocument(readFileSync(${JSON.stringif
   }, 60_000);
 
   // @promise OVD-S230
-  it.fails('answers store-unreadable for a stored row that no longer parses, and never a smaller document', async () => {
+  it('answers store-unreadable for a stored row that no longer parses, and never a smaller document', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'ccrc-kit-doc-unreadable-'));
     const apps: FastifyInstance[] = [];
     try {
@@ -323,7 +323,7 @@ process.stdout.write(JSON.stringify(readKitDocument(readFileSync(${JSON.stringif
 
 describe('the one reader of the kit document (strict expected failures until the implementation pull request)', () => {
   // @promise OVD-S229
-  it.fails('reads a document whole, and refuses every other text with its path and its word', async () => {
+  it('reads a document whole, and refuses every other text with its path and its word', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'ccrc-kit-doc-reader-'));
     try {
       /** The spec's Example 1, over neutral names: two stored lines, an install line, and every fleet role. */
@@ -414,7 +414,7 @@ process.stdout.write(JSON.stringify(JSON.parse(readFileSync(${JSON.stringify(tex
   }, 120_000);
 
   // @promise OVD-S229
-  it.fails('refuses no field for holding the mask, and takes two lines whose names hold it for two names', async () => {
+  it('refuses no field for holding the mask, and takes two lines whose names hold it for two names', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'ccrc-kit-doc-passes-'));
     try {
       const masked = `${SECRET_MASK}@owner-ds`;

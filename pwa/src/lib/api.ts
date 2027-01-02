@@ -29,6 +29,7 @@ import {
 } from '../../../shared/kit';
 import { KIT_NO_ANSWER, readKitDrift, readKitSeed, readKitServices, readKitStore } from '../kit/kitWords';
 import { readKitInstalls } from '../kit/kitInstallWords';
+import { readKitDocumentAnswer } from '../kit/kitDocumentWords';
 import { readKitTwgStaging } from '../kit/kitTwgStagingWords';
 import { readKitTwgFlow } from '../kit/kitTwgWords';
 import type { TwgStagingStart } from '../../../shared/twgStaging';
@@ -506,6 +507,7 @@ export function createApi(fetchImpl: typeof fetch = (...args) => fetch(...args))
      *  `unknown`, a 2xx whose body is not JSON is `'unreadable'`, and a refusal rejects with its `ApiError`, which `kitRefusalText`
      *  reads. A drift or preview read runs a census on the fleet box, so the screen asks for each once. */
     kitStore: () => readAnswer('/api/kit', undefined, readKitStore, KIT_NO_ANSWER),
+    kitDocument: () => readAnswer('/api/kit/document', undefined, readKitDocumentAnswer, KIT_NO_ANSWER),
     kitDrift: () => readAnswer('/api/kit/drift', undefined, readKitDrift, KIT_NO_ANSWER),
     kitSeedPreview: () => readAnswer('/api/kit/seed', undefined, readKitSeed, KIT_NO_ANSWER),
     applyKitSeed: (expect: SeedExpectation) => postJsonOr<unknown>('/api/kit/seed', 'unreadable', { expect }),
