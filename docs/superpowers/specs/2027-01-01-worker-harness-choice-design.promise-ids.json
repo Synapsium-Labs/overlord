@@ -1,0 +1,36 @@
+{
+  "base": "6f2ea9e9c8c458c62dd16cae19217998303f5a9a",
+  "format": "promise-ids@0.11.0",
+  "ids": [
+    {
+      "capability": "worker-harness",
+      "id": "OHD-1",
+      "tbd": "TBD-wh-selection"
+    },
+    {
+      "capability": "worker-harness",
+      "id": "OHD-2",
+      "tbd": "TBD-wh-commit"
+    }
+  ],
+  "item": null,
+  "scenarios": [
+    {
+      "id": "OVD-S286",
+      "tbd": "TBD-wh-choice"
+    },
+    {
+      "id": "OVD-S287",
+      "tbd": "TBD-wh-admit"
+    },
+    {
+      "id": "OVD-S288",
+      "tbd": "TBD-wh-bind"
+    },
+    {
+      "id": "OVD-S289",
+      "tbd": "TBD-wh-conflict"
+    }
+  ],
+  "spec": "docs/superpowers/specs/2027-01-01-worker-harness-choice-design.md"
+}
