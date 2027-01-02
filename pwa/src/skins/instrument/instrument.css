@@ -404,9 +404,12 @@
     flex: 1 1 auto;
     min-width: 0;
   }
+  /* The status line packs from its start, which its `row-reverse` (fleet.css) puts at the right, for every row at this
+     desk: a row with a context fact floats it (below), and a row with none (a main checkout) is a flex item here. */
   .ins-row .sess-body > .sess-meta:not(.sess-meta--context) {
     flex: 0 0 auto;
     margin-inline-start: auto;
+    justify-content: flex-start;
   }
   .ins-row .sess-meta--context {
     flex: 1 0 100%;
@@ -434,14 +437,13 @@
     max-width: 100%;
     vertical-align: top;
   }
-  /* The floated line packs from its start, which its `row-reverse` (fleet.css) puts at the right: where its state word
-     drops whole (desktop polish wave 227) the float still takes the row, and the attention words then end flush right,
-     as every other row's status does, not at the row's left. Where both fit the float shrinks to them and nothing moves. */
+  /* The desk rule above now packs every row's status line from its start, which its `row-reverse` (fleet.css) puts at the
+     right. Where the state word drops whole (desktop polish waves 227 and 276), the attention words end flush right, with
+     a context fact or without; where both fit, the line shrinks to them and nothing moves. */
   .ins-row .sess-line:has(.sess-meta--context) .sess-body > .sess-meta:not(.sess-meta--context) {
     float: right;
     margin-block-start: calc(var(--sp-1) / 2);
     margin-inline-start: var(--sp-2);
-    justify-content: flex-start;
   }
   .ins-row .sess-line:has(.sess-meta--context) .sess-meta--context {
     width: max-content;

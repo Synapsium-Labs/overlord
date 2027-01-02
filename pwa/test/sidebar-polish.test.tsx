@@ -1,9 +1,10 @@
 // The sidebar's status line, whole (desktop polish wave 227; spec 2026-12-01 `overlord-console-visual-polish-design` §3.1,
-// row R2-A). The drawn line stays on one line and is cut by an ellipsis where the column is narrow (fleet.css; measured
-// in a real Chrome by browser/sidebar-polish.browser.test.ts), so its whole text must reach a reader another way: it is
-// the line's `title` (hover) and the row button's `aria-description` (a screen reader hears it after the name). Both are
-// `cardStatusLine`'s one string, composed in `sessionFacts.ts` from the facts the card draws. jsdom has no layout, so this
-// file pins the words and the two attributes; the browser file pins the one line and the ellipsis.
+// row R2-A). The drawn line is one line: where the column is narrow the state word drops whole first, and only then is
+// the marker cut, by an ellipsis (fleet.css; measured in a real Chrome by browser/sidebar-polish.browser.test.ts), so the
+// line's whole text must reach a reader another way: it is the line's `title` (hover) and the row button's
+// `aria-description` (a screen reader hears it after the name). Both are `cardStatusLine`'s one string, composed in
+// `sessionFacts.ts` from the facts the card draws. jsdom has no layout, so this file pins the words and the two
+// attributes; the browser file pins the one line and what is drawn.
 //
 // MUTATION TABLE (RUN on a scratch clone, this file alone; the rows are in the wave's note,
 // docs/superpowers/programs/desktop-polish/visual-polish-round-2.md): the line's `title` dropped from SessionMeta, the

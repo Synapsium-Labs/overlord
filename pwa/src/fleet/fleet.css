@@ -1220,7 +1220,9 @@
 /* The status line's middot (desktop polish wave 227): the state word's own ::after, so a state word that drops whole
    takes its middot with it (the marker's ::before is off on that line). The same dot as the rule above, but a rule of
    its OWN, not a second selector there: that rule's key is grandfathered in the contrast gate's uncovered census, and
-   design/audit.mjs's INHERITED_GROUNDS entry for this one (the project card) makes the gate MEASURE it. */
+   design/audit.mjs's INHERITED_GROUNDS entry for this one makes the gate MEASURE it on the selected row's tint, the
+   worst of the three grounds it sits on (the project card, the page under Instrument's rows, the tint); the card and
+   the page are held by the token contract's ink-tertiary pairs in design/contrast-check.mjs. */
 .sess-body > .sess-meta:not(.sess-meta--context) > .sess-state:not(:last-child)::after {
   content: '·';
   margin: 0 var(--sp-1);
