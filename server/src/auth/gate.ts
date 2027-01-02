@@ -407,6 +407,12 @@ export const EXEMPT: ReadonlyMap<string, string> = new Map([
     'JSON document with a session, and `ccrc kit show` reads it COOKIELESS from the fleet host through `ccrc-api kit show`. The ' +
     'handler requires one of those credentials before it reads the store, so this entry gives the box token its read without ' +
     'making the kit anonymous; it writes nothing and has no attribution to check'],
+  ['POST /api/kit/document/plan',
+    'EXEMPT-BUT-AUTHENTICATED (Kit W26), the kit document read\'s arrangement for its preview: the console previews an edited ' +
+    'document with a session, and the terminal will preview one COOKIELESS through `ccrc-api` (its command is slice 4\'s). It is ' +
+    'a read sent as a POST, because the document rides the body: it writes nothing and has no attribution to check. Its own ' +
+    'onRequest requires one of those credentials before the body is read. The door that applies a document, ' +
+    '`PUT /api/kit/document`, has no row here: it is the operator\'s'],
   ['POST /api/landing/entries',
     'a session records a landing entry it is about to enqueue (landing order wave 5f) — box-token gated (the mandatory ' +
     'requireMailToken, no cookie fallback), attribution checked against the registry as the claim lanes check it; the ' +

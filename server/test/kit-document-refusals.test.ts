@@ -32,7 +32,7 @@ import { systemTimePorts } from '../src/time/system.js';
 
 describe('what the kit document doors refuse (strict expected failures until the implementation pull request)', () => {
   // @promise OVD-S283
-  it.fails('a text that is no kit document is refused at both doors with each problem under its path and its own word', async () => {
+  it('a text that is no kit document is refused at both doors with each problem under its path and its own word', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'ccrc-kit-no-shape-'));
     const apps: FastifyInstance[] = [];
     try {
@@ -104,7 +104,7 @@ describe('what the kit document doors refuse (strict expected failures until the
   }, 60_000);
 
   // @promise OVD-S283
-  it.fails('the apply asks who calls before it reads the body: auth-off while dark, and no box token stands for a session', async () => {
+  it('the apply asks who calls before it reads the body: auth-off while dark, and no box token stands for a session', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'ccrc-kit-no-session-'));
     const apps: FastifyInstance[] = [];
     try {
@@ -147,7 +147,7 @@ describe('what the kit document doors refuse (strict expected failures until the
   }, 60_000);
 
   // @promise OVD-S283
-  it.fails('a server with no store answers store-unavailable, and a stored row that no longer parses store-unreadable, at both doors', async () => {
+  it('a server with no store answers store-unavailable, and a stored row that no longer parses store-unreadable, at both doors', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'ccrc-kit-no-store-'));
     const apps: FastifyInstance[] = [];
     try {
@@ -192,7 +192,7 @@ describe('what the kit document doors refuse (strict expected failures until the
   }, 60_000);
 
   // @promise OVD-S283
-  it.fails('every line the plan refuses is named with its own word, all together, and the document is refused whole', async () => {
+  it('every line the plan refuses is named with its own word, all together, and the document is refused whole', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'ccrc-kit-lines-'));
     const apps: FastifyInstance[] = [];
     try {
@@ -291,7 +291,7 @@ describe('what the kit document doors refuse (strict expected failures until the
   }, 60_000);
 
   // @promise OVD-S283
-  it.fails('before the seed only a changed role layer is refused seed-first: a kept one, a project layer and a trust are not', async () => {
+  it('before the seed only a changed role layer is refused seed-first: a kept one, a project layer and a trust are not', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'ccrc-kit-unseeded-'));
     const apps: FastifyInstance[] = [];
     try {
@@ -350,7 +350,7 @@ describe('what the kit document doors refuse (strict expected failures until the
   }, 60_000);
 
   // @promise OVD-S283
-  it.fails('a kept layer a rule would refuse today is shown under Kept as is with that word, and blocks no other edit', async () => {
+  it('a kept layer a rule would refuse today is shown under Kept as is with that word, and blocks no other edit', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'ccrc-kit-kept-'));
     const apps: FastifyInstance[] = [];
     try {
@@ -427,7 +427,7 @@ describe('what the kit document doors refuse (strict expected failures until the
   }, 60_000);
 
   // @promise OVD-S283
-  it.fails('one table drives the layer door and the document door: the same words refused, the same rows and events written', async () => {
+  it('one table drives the layer door and the document door: the same words refused, the same rows and events written', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'ccrc-kit-both-doors-'));
     const apps: FastifyInstance[] = [];
     try {
@@ -574,7 +574,7 @@ describe('what the kit document doors refuse (strict expected failures until the
   }, 120_000);
 
   // @promise OVD-S283
-  it.fails('no log line carries any part of a document: not on a refusal, a failed write or a success', async () => {
+  it('no log line carries any part of a document: not on a refusal, a failed write or a success', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'ccrc-kit-quiet-'));
     const apps: FastifyInstance[] = [];
     const { log, info, warn, error, debug } = console;

@@ -3,11 +3,14 @@
 // kit table but `kit_service_sign_ins`, whose one writer is `oauthStore.ts`, and `kit-store.test.ts` scans `server/src` for any other statement that writes one:
 // - `kit_packages`: `applySeed` (the seed's packages, origin 'seed') and `recordInstall` (an install's, origin 'install');
 // - `kit_sources`: `applySeed` (the seed's marketplaces, origin 'seed'), `setSourceTrust` (the operator's trust, origin 'operator') and
-//   `recordInstall` (a missing source row, untrusted, origin 'install', and trust through the same inner function `setSourceTrust` calls);
+//   `recordInstall` (a missing source row, untrusted, origin 'install', and trust through the same inner function `setSourceTrust` calls),
+//   and `applyKitDocument` (Kit W26: a trust the document moves, through that function too);
 // - `kit_installs` and `kit_package_templates` (Kit W25): `startInstall`, `recordCheck`, `markInstall`, `recordInstall` and
 //   `settleInterruptedInstalls`; read by `installsView` and `installViewOf`;
-// - `kit_layers`: `applySeed` (the seed's role layers) and `setLayer` (the operator's row; an empty list is stored, never deleted);
-// - `kit_events`: the three writers above, each appending its own row in the transaction that wrote the fact it records.
+// - `kit_layers`: `applySeed` (the seed's role layers), `setLayer` (the operator's row; an empty list is stored, never deleted) and
+//   `applyKitDocument` (each layer the document changes, through `setLayer`'s inner function);
+// - `kit_events`: the writers above, each appending its own row in the transaction that wrote the fact it records. The document has no
+//   event of its own: its changes are `layer` and `trust` events, as the buttons' are.
 // Reads: `kitStoreView` (the whole store, for the decider and the doors) and `kitEvents` (the newest events).
 // Rules it keeps:
 // - A STORED ROW THAT NO LONGER PARSES IS ITS OWN ANSWER. `kitStoreView` answers `unreadable`, naming the table and the row,
@@ -27,6 +30,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { tx } from '../coord/tx.js';
 import { seededOf, type KitStoreView } from './decideKit.js';
 import { sourceNameTakenOf, sourceRowOf } from './installDecide.js';
+import { composeKitDocument, type KitDocumentWrites } from './kitDocument.js';
 import type { SeedPlan } from './seedOf.js';
 import {
   KIT_INSTALL_STATES, KIT_INSTALL_TTL_MS, isKitDeliveryRefusal, isKitFetchRefusal, readKitCheck, readKitInstallSource,
@@ -213,6 +217,31 @@ function trustIn(db: DatabaseSync, name: string, trusted: boolean, actor: string
     .run(trusted ? 1 : 0, at, actor, name);
   appendEvent(db, at, actor, 'trust', { name, before: before.trusted, after: trusted });
   return 'set';
+}
+
+export type KitDocumentWrite =
+  | { kind: 'applied'; storeDigest: string }
+  | { kind: 'store-moved'; storeDigest: string }
+  | { kind: 'store-unreadable'; detail: string };
+
+/** THE ONE WRITER of a whole kit document (Kit W26): every trust that moves and every layer that changes, in one transaction, each
+ *  through its own writer's inner function, so the rows and the events are the buttons' own. The store is read again inside the
+ *  transaction, and one that is no longer the store the document was read from (`storeDigest`) is `store-moved`, with nothing written.
+ *  A name the store lacks throws, which rolls the whole document back. Answers the digest of the store it left. */
+export function applyKitDocument(db: DatabaseSync, change: KitDocumentWrites & { readonly storeDigest: string }, actor: string, at: number): KitDocumentWrite {
+  return tx(db, (): KitDocumentWrite => {
+    const before = kitStoreView(db);
+    if (before.kind === 'unreadable') return { kind: 'store-unreadable', detail: before.detail };
+    const { storeDigest } = composeKitDocument(before.value);
+    if (storeDigest !== change.storeDigest) return { kind: 'store-moved', storeDigest };
+    for (const t of change.trust) {
+      if (trustIn(db, t.name, t.trusted, actor, at) === 'absent') throw new Error('kit_sources holds no row for a trust the document moves');
+    }
+    for (const l of change.layers) layerIn(db, l, actor, at);
+    const left = kitStoreView(db);
+    if (left.kind === 'unreadable') throw new Error(left.detail);
+    return { kind: 'applied', storeDigest: composeKitDocument(left.value).storeDigest };
+  });
 }
 
 // ─── Package installs (Kit W25) ───────────────────────────────────────────────────────────────────────────────────────

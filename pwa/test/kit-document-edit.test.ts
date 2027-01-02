@@ -14,7 +14,7 @@ import { KitDocumentPanel } from '../src/kit/KitDocumentPanel';
 
 describe('Edit as JSON, previewed and confirmed (strict expected failures until the implementation pull request)', () => {
   // @promise OVD-S280
-  it.fails('the operator edits the document, sees the preview in plain words, and confirms once with the text and hash they saw', async () => {
+  it('the operator edits the document, sees the preview in plain words, and confirms once with the text and hash they saw', async () => {
     const real = { ...api };
     try {
       const doc = {
@@ -74,7 +74,7 @@ describe('Edit as JSON, previewed and confirmed (strict expected failures until 
   });
 
   // @promise OVD-S282
-  it.fails('plan-moved shows the new preview; store-moved keeps the operator\'s own text and offers Load the current kit', async () => {
+  it('plan-moved shows the new preview; store-moved keeps the operator\'s own text and offers Load the current kit', async () => {
     const real = { ...api };
     try {
       const doc = {
@@ -135,7 +135,7 @@ describe('Edit as JSON, previewed and confirmed (strict expected failures until 
   });
 
   // @promise OVD-S282
-  it.fails('a preview refused store-moved keeps the operator\'s text, offers Load the current kit and shows nothing to confirm', async () => {
+  it('a preview refused store-moved keeps the operator\'s text, offers Load the current kit and shows nothing to confirm', async () => {
     const real = { ...api };
     try {
       const doc = {
