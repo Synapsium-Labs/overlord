@@ -144,7 +144,7 @@ export const DOOR_REFUSAL_WORDS: Readonly<Record<KitDoorRefusal | GateWord, stri
   'version-not-concrete': "A package in this layer is recorded at a version that is not concrete, so no staged copy can match it. Remove it from this layer, then save.",
   'kit-store': "A package you added is not in the fleet box's package store, and a live launch row would compose it. Stage it with an update on the fleet box, then try again.",
   // The kit document's two (Kit W26): each leaves the operator's text, and nothing was written.
-  'store-moved': 'The kit changed after this document was read, so nothing was applied. Load the current kit, then make your change there.',
+  'store-moved': 'The kit changed after this document was read, so nothing was applied. Load the current kit, copy what you want to keep from your text, choose Replace my text with the kit shown, then make your change again.',
   'plan-moved': 'What this document would do changed after its preview, so nothing was applied. Read the new preview, then confirm it.',
   'store-unavailable': 'This server has no coordination store for the kit.',
   'store-unreadable': 'The kit store could not be read.',

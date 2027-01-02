@@ -14,7 +14,9 @@
 //
 // THE FOCUS NEVER FALLS TO THE PAGE. Opening gives it to the message, a read that lands hands it on to the document, and Close gives
 // it back to Edit as JSON. An answer that lands moves only a focus the panel holds, so a person who has moved on keeps theirs. The
-// message and what the preview or the apply said are live regions that stay, so a screen reader hears each one land.
+// step-up turns Confirm off under the finger that pressed it, so what was said takes the focus, and Confirm takes it back when the step
+// goes and the focus is nowhere. The message and what the preview or the apply said are live regions that stay, so a screen reader hears
+// each one land.
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@ccrc/ui';
 import type { KitDocument } from '../../../shared/kitDocument';
@@ -62,16 +64,27 @@ export function KitDocumentPanel({ ctx, onApplied }: {
   const message = useRef<HTMLParagraphElement>(null);
   const shown = useRef<HTMLPreElement>(null);
   const answer = useRef<HTMLParagraphElement>(null);
+  const confirmer = useRef<HTMLButtonElement>(null);
   /** Whether the focus is the panel's to place after the change being drawn: it held it before, or its opening or closing asked. */
   const ours = useRef(false);
   const holdsFocus = (): boolean => root.current?.contains(document.activeElement) ?? false;
+  /** A browser takes the focus from a control that is turned off, after this change is drawn. */
+  const losesFocus = (): boolean => !holdsFocus() || document.activeElement?.matches(':disabled') === true;
   useLayoutEffect(() => {
     if (!ours.current) return;
     ours.current = false;
     if (!open) opener.current?.focus();
     else if (shown.current !== null && document.activeElement === message.current) shown.current.focus();
-    else if (!holdsFocus()) (outcome !== null && answer.current !== null ? answer.current : message.current)?.focus();
+    else if (losesFocus()) (outcome !== null && answer.current !== null ? answer.current : message.current)?.focus();
   }, [open, read, outcome, draft]);
+  /** The page's step is showing for this panel. */
+  const stepping = ctx?.held(CARD) === true;
+  const stepped = useRef(false);
+  useLayoutEffect(() => {
+    const over = stepped.current && !stepping;
+    stepped.current = stepping;
+    if (over && (document.activeElement === null || document.activeElement === document.body)) confirmer.current?.focus();
+  }, [stepping]);
 
   /** What the last preview or apply said goes, and with it the step it asked for. */
   const forget = (): void => {
@@ -124,14 +137,13 @@ export function KitDocumentPanel({ ctx, onApplied }: {
   const confirm = async (text: string, of: DocumentOutcome): Promise<void> => {
     if (applying.current || of.preview === null) return;
     applying.current = true;
-    const mine = asked.current;
     setBusy('applying');
     let next: DocumentOutcome | 'applied';
     try {
       let body: unknown;
       const send = async (): Promise<void> => { body = await api.applyKitDocument(text, of.preview!.planHash); };
       const step = ctx === undefined ? (await send(), 'done') : await ctx.stepUp.runAct(send);
-      if (step === 'step-up') { ctx?.ask(CARD); next = of; } else { ctx?.ask(null); next = readApplyAnswer(body); }
+      if (step === 'step-up') { ctx?.ask(isOpen.current ? CARD : null); next = { ...of, said: DW.stepAsked }; } else { ctx?.ask(null); next = readApplyAnswer(body); }
     } catch (err) {
       next = applyRefusalOf(err, of.preview);
     }
@@ -143,7 +155,8 @@ export function KitDocumentPanel({ ctx, onApplied }: {
       return;
     }
     setBusy(null);
-    if (mine !== asked.current) return;
+    // The text cannot change while an apply is out, so a panel closed and opened again meanwhile still says how it ended.
+    if (!isOpen.current) return;
     ours.current = holdsFocus();
     setOutcome(next);
   };
@@ -197,7 +210,7 @@ export function KitDocumentPanel({ ctx, onApplied }: {
               {(outcome.confirm || outcome.load) && (
                 <div className="kit-actions">
                   {outcome.confirm && (
-                    <Button variant="primary" size="fit" disabled={ctx?.held(CARD) === true} onClick={() => { void confirm(draft.text, outcome); }}>{DW.confirm}</Button>
+                    <Button ref={confirmer} variant="primary" size="fit" disabled={stepping} onClick={() => { void confirm(draft.text, outcome); }}>{DW.confirm}</Button>
                   )}
                   {outcome.load && <Button variant="primary" size="fit" onClick={() => { void load(); }}>{DW.loadCurrent}</Button>}
                 </div>

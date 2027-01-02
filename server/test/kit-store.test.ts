@@ -5,6 +5,7 @@
 import { describe, it, expect } from 'vitest';
 import type { DatabaseSync } from 'node:sqlite';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { callsIn, sqlStatementsIn, sqlStatementsInFile, symbolOf } from './scan/symbols.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openCoordDb } from '../src/coord/db.js';
@@ -340,14 +341,16 @@ describe('the one writer of the kit tables', () => {
   });
 
   it('a layer row and a trust each have one operator\'s statement, which the doors, an install and the kit document share (Kit W26)', () => {
-    const src = readFileSync(path.join(srcRoot, 'kit/kitStore.ts'), 'utf8');
-    const count = (re: RegExp): number => src.match(re)?.length ?? 0;
+    const file = 'server/src/kit/kitStore.ts';
+    const holdersOf = (verb: string, table: string): string[] => ['applySeed', 'layerIn', 'trustIn', 'applyKitDocument']
+      .filter((name) => sqlStatementsIn(symbolOf(file, name)).some((q) => q.verb === verb && q.table === table));
+    const all = (verb: string, table: string): number => sqlStatementsInFile(file).filter((q) => q.verb === verb && q.table === table).length;
     // The seed's own insert, which never overwrites, and `layerIn`'s, which does.
-    expect([count(/INSERT INTO kit_layers\b/g), count(/ON CONFLICT\(scope, key\) DO UPDATE/g), count(/UPDATE kit_sources\b/g)]).toEqual([2, 1, 1]);
-    const body = src.slice(src.indexOf('export function applyKitDocument('), src.indexOf('// ─── Package installs'));
-    expect(body, 'the document writer moved: re-point this slice').toContain('trustIn(db, ');
-    expect(body).toContain('layerIn(db, ');
-    expect(body, 'the document writer has a statement or an event of its own').not.toMatch(/\.prepare\(|\.exec\(|appendEvent\(/);
+    expect([all('INSERT', 'kit_layers'), holdersOf('INSERT', 'kit_layers')]).toEqual([2, ['applySeed', 'layerIn']]);
+    expect([all('UPDATE', 'kit_sources'), holdersOf('UPDATE', 'kit_sources')]).toEqual([1, ['trustIn']]);
+    const calls = callsIn(symbolOf(file, 'applyKitDocument')).map((c) => c.name);
+    expect(calls).toEqual(expect.arrayContaining(['trustIn', 'layerIn']));
+    expect(calls.filter((c) => c !== null && ['prepare', 'exec', 'appendEvent'].includes(c)), 'the document writer has a statement or an event of its own').toEqual([]);
   });
 
   it('sees the install tables\' writes (Kit W25): kit_installs and kit_package_templates are held to kitStore.ts too', () => {

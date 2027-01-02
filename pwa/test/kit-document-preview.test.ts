@@ -1,7 +1,7 @@
 // The Kit page's Edit as JSON, edited (Kit W26, slice kit-document-apply; `kit/KitDocumentPanel.tsx`, ring L4, over
 // `kit/kitDocumentWords.ts`, L1): what the operator's text, a preview and an apply become on the page. The doors' addresses and the
 // pinned flow are `kit-document-edit.test.ts`'. Neutral names only (the repository is public).
-import { createElement } from 'react';
+import { createElement, useState, type ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api, createApi } from '../src/lib/api';
@@ -258,6 +258,55 @@ describe('Confirm', () => {
     await previewed({ ctx });
     await press(DW.confirm);
     expect(applySpy.mock.calls).toEqual([[OWN, PLAN.planHash]]);
+    expect(ask.mock.calls).toEqual([[null]]);
+  });
+
+  it('the step takes the focus from a Confirm it turned off, and gives it back when it goes, unless the person moved on', async () => {
+    let landed!: () => void;
+    const Page = (): ReactNode => {
+      const [asking, ask] = useState<string | null>(null);
+      landed = () => ask(null);
+      const ctx = {
+        stepUp: { runAct: async () => 'step-up' }, gate: { kind: 'absent' }, ask,
+        confirmFor: (card: string) => (asking === card ? createElement('button', { type: 'button' }, 'THE STEP') : null), held: (card: string) => asking === card,
+      } as unknown as SectionCtx;
+      return createElement(KitDocumentPanel, { ctx });
+    };
+    render(createElement(Page));
+    await press(DW.open);
+    type(OWN);
+    await press(DW.preview);
+    await press(DW.confirm);
+    expect(button(DW.confirm)).toBeDisabled();
+    expect(document.activeElement?.textContent).toBe(DW.stepAsked);
+    button('THE STEP')!.focus();
+    act(() => landed());
+    expect(button(DW.confirm)).toHaveFocus();
+    await press(DW.confirm);
+    box().focus();
+    act(() => landed());
+    expect(box()).toHaveFocus();
+  });
+
+  it('an apply that ends after the panel was closed and opened again still says how it ended; left closed, it asks for no step', async () => {
+    const out = held<unknown>();
+    applySpy.mockReturnValueOnce(out.promise);
+    await previewed();
+    await press(DW.confirm);
+    await press(DW.close);
+    await press(DW.open);
+    expect([answered(), box().value]).toEqual([DW.applying, OWN]);
+    out.land('unreadable');
+    await settle();
+    expect([answered(), button(DW.confirm), button(DW.loadCurrent) !== null]).toEqual([DW.applyUnknown, null, true]);
+    cleanup();
+    const step = held<'step-up'>();
+    const ask = vi.fn();
+    await previewed({ ctx: { stepUp: { runAct: () => step.promise }, gate: { kind: 'absent' }, ask, confirmFor: () => null, held: () => false } as unknown as SectionCtx });
+    await press(DW.confirm);
+    await press(DW.close);
+    step.land('step-up');
+    await settle();
     expect(ask.mock.calls).toEqual([[null]]);
   });
 

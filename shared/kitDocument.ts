@@ -88,6 +88,11 @@ export const KIT_DOCUMENT_GROUPS: readonly KitDocumentGroup[] = Object.keys(KIT_
 export type KitDocumentLineWord =
   | 'package-missing' | 'source-missing' | 'unknown-source' | 'package-differs' | 'source-differs' | 'install-unavailable'
   | 'seed-first' | 'unknown-package' | 'version-not-concrete' | 'overlord-hook' | 'kit-store' | 'store-unmeasured' | 'store-unreadable';
+const KIT_DOCUMENT_LINE_WORD_MAP: Record<KitDocumentLineWord, true> = {
+  'package-missing': true, 'source-missing': true, 'unknown-source': true, 'package-differs': true, 'source-differs': true, 'install-unavailable': true,
+  'seed-first': true, 'unknown-package': true, 'version-not-concrete': true, 'overlord-hook': true, 'kit-store': true, 'store-unmeasured': true, 'store-unreadable': true,
+};
+export const KIT_DOCUMENT_LINE_WORDS: readonly KitDocumentLineWord[] = Object.keys(KIT_DOCUMENT_LINE_WORD_MAP) as KitDocumentLineWord[];
 /** One line of a preview. `path` is the document's own line, or its section for a stored line the document leaves out; `names` are the
  *  packages, or the source, it is about, sorted; `word` is null but on a `kept` or `refused` line; `text` is the plain words. */
 export interface KitDocumentLine {
