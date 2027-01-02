@@ -133,6 +133,12 @@ describe('a line the mask touched', () => {
     expect(lines(s.plan((d) => { d.packages[at]!['source'] = 'data-tools'; }))).toEqual([refused(`packages.${at}`, name, 'package-differs')]);
   });
 
+  it('a value that holds a mask the read did not show there is another value, never the stored one', () => {
+    const given = s.shown.sources[0]!.location.replace('acme', 'other');
+    expect([hasSecretMaskNotice(given), given === s.shown.sources[0]!.location]).toEqual([true, false]);
+    expect(lines(s.plan((d) => { d.sources[0]!['location'] = given; }))).toEqual([refused('sources.0', 'data-tools', 'source-differs')]);
+  });
+
   it('one masked line written twice: the first stands for its row and the second is refused, its text saying to spell it in full', () => {
     const p = s.plan((d) => { d.packages.push({ ...d.packages[at]! }); });
     expect(lines(p)).toEqual([refused('packages.2', s.shown.packages[at]!.name, 'package-differs')]);

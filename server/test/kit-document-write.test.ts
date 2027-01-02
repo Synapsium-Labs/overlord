@@ -96,7 +96,12 @@ describe('the document doors', () => {
     r.arm = LIVE;
     const doc = role(await r.read(), 'reviewer', [PLAIN.name]);
     const { body } = await r.plan(doc);
-    r.meanwhile = () => { setSourceTrust(r.db, 'market-b', true, 'actor-a', 5); };
+    let trusted = false;
+    r.meanwhile = () => { trusted = !trusted; setSourceTrust(r.db, 'market-b', trusted, 'actor-a', 5); };
+    const again = await r.plan(doc);
+    expect([again.status, again.body.error, again.body.plan], 'the preview too').toEqual([409, 'store-moved', undefined]);
+    setSourceTrust(r.db, 'market-b', false, 'actor-a', 6);
+    trusted = false;
     const res = await r.apply(doc, body.plan.planHash);
     expect([res.status, res.body.error, res.body.storeDigest]).toEqual([409, 'store-moved', (await r.read()).storeDigest]);
     const view = kitStoreView(r.db);
