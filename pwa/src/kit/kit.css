@@ -47,6 +47,13 @@
   border: 1px solid var(--edge-subtle); border-radius: var(--r-md); font-family: var(--family-mono); font-size: var(--fs-meta);
   background: var(--bg-surface); color: var(--ink-primary);
 }
+/* The same document as the operator edits it. */
+.kit-document-text {
+  display: block; width: 100%; min-height: calc(var(--tap-min) * 4); max-height: 60vh; padding: var(--sp-2); box-sizing: border-box; overflow: auto;
+  border: 1px solid var(--edge-subtle); border-radius: var(--r-md); resize: vertical;
+  font: var(--weight-regular) var(--fs-input) / var(--lh-mono) var(--family-mono); white-space: pre; tab-size: 2;
+  background: var(--bg-raised); color: var(--ink-primary);
+}
 
 /* M1: the chip's button never wraps its label; the name beside it is the part that wraps. */
 .kit-chip > span { min-width: 0; }

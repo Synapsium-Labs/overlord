@@ -1,5 +1,5 @@
-// The Kit page's Edit as JSON (Kit W26, slice kit-document-read; `kit/KitDocumentPanel.tsx`, ring L4, over `kit/kitDocumentWords.ts`,
-// L1): the kit read as one JSON document, read only, with Copy. The api object is spied for the panel's cases; the answer's reading
+// The Kit page's Edit as JSON (Kit W26; `kit/KitDocumentPanel.tsx`, ring L4, over `kit/kitDocumentWords.ts`, L1): the kit read as one
+// JSON document, with Copy. Editing it is `kit-document-preview.test.ts`'s. The api object is spied for the panel's cases; the answer's reading
 // is asked directly. Neutral names only (the repository is public).
 import { createElement } from 'react';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
@@ -48,7 +48,7 @@ async function open(): Promise<void> {
 }
 
 describe('Edit as JSON', () => {
-  it('asks for nothing until it is opened, then shows the document read only', async () => {
+  it('asks for nothing until it is opened, then shows the document, and the same text in the one box that edits it', async () => {
     render(createElement(KitDocumentPanel));
     await settle();
     expect(docSpy).not.toHaveBeenCalled();
@@ -56,7 +56,8 @@ describe('Edit as JSON', () => {
     await settle();
     expect(docSpy).toHaveBeenCalledTimes(1);
     expect(JSON.parse(shown()!.textContent!)).toEqual(DOC);
-    expect(screen.queryAllByRole('textbox')).toEqual([]);
+    expect(shown()!.matches('[contenteditable], textarea')).toBe(false);
+    expect(screen.getAllByRole('textbox').map((b) => (b as HTMLTextAreaElement).value)).toEqual([shown()!.textContent]);
   });
 
   it('Copy copies the text it shows and says so', async () => {
@@ -245,6 +246,37 @@ describe('Edit as JSON: the keyboard focus and the screen reader (review 6718 M3
     press(DW.open);
     await settle();
     press(DW.close);
+    expect(button(DW.open)).toHaveFocus();
+  });
+
+  // The next three press with no focus on the button, as a pointer does in some browsers, so only the panel's own claim can place it.
+  it('opening with a press that focuses nothing still gives the focus to the message, then to the document', async () => {
+    const first = pending();
+    render(createElement(KitDocumentPanel));
+    fireEvent.click(button(DW.open)!);
+    await settle();
+    expect(document.activeElement).toBe(message());
+    first.land({ kind: 'view', view: DOC });
+    await settle();
+    expect(shown()).toHaveFocus();
+  });
+
+  it('a read again pressed while the focus is elsewhere takes none', async () => {
+    await open();
+    const other = elsewhere();
+    try {
+      fireEvent.click(button(DW.readAgain)!);
+      expect(other).toHaveFocus();
+      await settle();
+      expect(other).toHaveFocus();
+    } finally { other.remove(); }
+  });
+
+  it('Close gives the focus back to Edit as JSON even when the panel held none', async () => {
+    await open();
+    (document.activeElement as HTMLElement).blur();
+    expect(document.body).toHaveFocus();
+    fireEvent.click(button(DW.close)!);
     expect(button(DW.open)).toHaveFocus();
   });
 
