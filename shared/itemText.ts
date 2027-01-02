@@ -31,6 +31,13 @@ const MAX_DEST = 400;
 const URI_AUTOLINK = /^[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*$/;
 const EMAIL_AUTOLINK = /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$/;
 
+/** What the prose projection (`itemProseText`) leaves, between spaces, where it drops an inline span: a code span, a writer's
+ *  own link or image (D-10009). A character of the private use area, so it is no word, no space and no punctuation a writer
+ *  means; the item splitter reads it as a name a reference after it may belong to, so that reference stays words. The item
+ *  page leaves the same mark where it does not split (`hastLinkRuns.ts`), so the two surfaces read the same context. */
+export const PROSE_DROPPED = '\uE000';
+const DROPPED_SPAN = ` ${PROSE_DROPPED} `;
+
 const isPunct = (c: string): boolean => c.length === 1 && c.charCodeAt(0) < 128 && /[!-/:-@[-`{-~]/.test(c);
 const isSpace = (c: string | undefined): boolean => c === undefined || /\s/.test(c);
 /** The outer side of an emphasis run may not be one of these: it is a word, a number, a path or a glob, not a mark. */
@@ -43,7 +50,7 @@ const closeBound = (c: string | undefined): boolean => c !== undefined && (/[\p{
  *  per character of the bracket pre-pass, one per turn of the inline scan's main loop, and one per character any look-ahead
  *  loop reads (a run's end, a code span's or emphasis's closer, a link's `)` within `MAX_DEST`, an autolink's `>`). A nested
  *  scan of a link's words or an emphasis's inside, up to `MAX_DEPTH` deep, counts its own steps on the same meter. */
-interface Meter { n: number }
+interface Meter { n: number; /** The prose projection (`itemProseText`): code is dropped, not kept. */ dropCode?: boolean }
 
 function runEnd(s: string, i: number, ch: string, m: Meter): number {
   let j = i;
@@ -94,7 +101,7 @@ function inline(s: string, depth: number, meter: Meter): string {
       if (close < 0) { out += s.slice(i, end); i = end; continue; }
       let body = s.slice(end, close);
       if (body.length > 2 && body.startsWith(' ') && body.endsWith(' ') && body.trim() !== '') body = body.slice(1, -1);
-      out += body;
+      out += meter.dropCode ? DROPPED_SPAN : body;
       i = close + n;
       continue;
     }
@@ -112,7 +119,7 @@ function inline(s: string, depth: number, meter: Meter): string {
           else if (s[k] === ')') d--;
           k++;
         }
-        if (d === 0) { out += inline(s.slice(open + 1, m), depth + 1, meter); i = k; continue; }
+        if (d === 0) { out += meter.dropCode ? DROPPED_SPAN : inline(s.slice(open + 1, m), depth + 1, meter); i = k; continue; }
       }
       out += c; i++; continue;
     }
@@ -157,7 +164,7 @@ function inline(s: string, depth: number, meter: Meter): string {
 
 /** The text's lines outside a fence, read block by block: a run of non-blank lines is one paragraph, scanned as one text when
  *  `joined` (so a mark may cross a soft line break, as on the page), else line by line; a fenced block keeps its inner lines
- *  (fence lines and info string go). */
+ *  (fence lines and info string go), or loses them all when the meter says `dropCode`. */
 function plainBlocks(text: string, joined: boolean, meter: Meter): string[] {
   const lines = text.split(/\r\n|\r|\n/);
   const kept: string[] = [];
@@ -178,7 +185,7 @@ function plainBlocks(text: string, joined: boolean, meter: Meter): string[] {
       para.push(line);
     } else if (m !== null && m[1]![0] === fence.ch && m[1]!.length >= fence.n && m[2]!.trim() === '') {
       fence = null;
-    } else {
+    } else if (!meter.dropCode) {
       kept.push(line);
     }
   }
@@ -189,6 +196,18 @@ function plainBlocks(text: string, joined: boolean, meter: Meter): string[] {
 /** Markdown item text as one line of plain text. A fenced block keeps its inner text (fence lines and info string go). */
 export function itemPlainText(text: string): string {
   return plainBlocks(text, true, { n: 0 }).join(' ').replace(/\s+/g, ' ').trim();
+}
+
+/** The text's PROSE as one line (wave 275, I1): `itemPlainText` with its code dropped, an inline code span's content and a fenced
+ *  block's inner lines, and a writer's own link or image dropped WHOLE, its words and its address. A dropped inline span (code,
+ *  a link, an image) leaves `PROSE_DROPPED` between spaces, so the words around it do not glue and a reference right after it
+ *  is read as one that may belong to it (D-10009); a fenced block leaves nothing, as a block of its own names nothing after it.
+ *  A link's words can name another repository's object (`[PR #12](<another repository's pull request>)`), so a splitter that
+ *  reads them would link it into the home one: the list's Mentions line omits a writer's link, never links it falsely.
+ *  Autolinks stay as `itemPlainText` keeps them. What is left is the prose the item page splits. The same scanner, one switch:
+ *  no second reader. */
+export function itemProseText(text: string): string {
+  return plainBlocks(text, true, { n: 0, dropCode: true }).join(' ').replace(/\s+/g, ' ').trim();
 }
 
 /** The steps `itemPlainText` takes over a text, for the bounded-work case (wave 200, A5): it counts what the scan looks at, so

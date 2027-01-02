@@ -5,7 +5,7 @@
 // join the same way, from their `limitWait` record, D-8123) and runs, and the page clock. It routes nowhere itself: the
 // shell passes what opening an item or a session does, so this file imports no route (ring L4, no decisions: every
 // grouping, count and label is `ledgerWords.ts`'s).
-import { useState, type ReactNode } from 'react';
+import { useState, type MouseEvent, type ReactNode } from 'react';
 import { BareRow, Button, TextLink } from '@overlord/ui';
 import type { FleetSession, RunSummary } from '../../../shared/api';
 import { WAITS_ON_WORDS, type ItemView, type WaitingView } from '../../../shared/ledgers';
@@ -14,7 +14,7 @@ import { capWaiting, reviewCapOf } from '../fleet/reviewCapWords';
 import { fleetHues } from '../fleet/programmeBoxes';
 import { programmeTitle, programWave, waveOfWords } from '../fleet/runWords';
 import {
-  CLEARED_HEADING, CLEARED_SHOWN, MENTIONS_WORD, SHOW_FEWER_WORD, clearedCountWord, clearedGroups, clearedTrail, itemNumber, itemRefWord, showAllWord, EMPTY_WORD, KIND_WORD, NO_FRAME_WORD, NO_PROGRAMME_WORD, QUESTION_PILL_WORD, QUESTION_WORD,
+  CLEARED_HEADING, CLEARED_SHOWN, MENTIONS_WORD, SHOW_FEWER_WORD, clearedCountWord, clearedGroups, clearedTrail, itemNumber, mentionWord, showAllWord, EMPTY_WORD, KIND_WORD, NO_FRAME_WORD, NO_PROGRAMME_WORD, QUESTION_PILL_WORD, QUESTION_WORD,
   COMBINED_LIST, NO_PROGRAMME_FILTER, REVIEW_CAP_WORD, ageWords, cameBack, cameBackNote, groupByProgramme, itemPills, limitRows, listGroups,
   openRunsOf, programmeIsLive, questionRows, resolveList, shownSummary, summaryWords, type ClearedEntry, type ItemList, type ProgrammeGroup,
   type QuestionRow, type Row,
@@ -23,8 +23,10 @@ import { SpecLink } from './GoalsPanel';
 import { LimitWaitRow } from './LimitWaitRow';
 import { RowMain, RowMeta } from './rowParts';
 import { ItemControls, LiftCapControl, carriesControls, useItemActs, type ItemActs } from './ItemActs';
-import { itemRefIds, programmeSpecHref } from './ledgerLinks';
-import { inAppClick } from '../fleet/settingsText';
+import { homeProjectOf, mentionLinks, programmeSpecHref, type ObjectLinks } from './ledgerLinks';
+import type { RepoSlugs } from './useRepoSlug';
+import { openExternal } from '../lib/markdown';
+import { useTabLink } from '../lib/useTabLink';
 import { AnswerMarkBoxes } from './AnswerMarkBox';
 import { ASK_HOW_WORD, ASK_NO_TEXT_WORD, askMarksFor, askRowsOf } from './answerMarkWords';
 import { classLabel, classMixLine } from './askClassWords';
@@ -64,8 +66,11 @@ export interface WaitingScreenProps {
   readonly onOpenItem: (id: number, list: ItemList) => void;
   readonly onOpenSession: (id: string) => void;
   /** The page of an item a card's text names ("item 12"), or null for a number that is no item (D-8194). Absent, a card links
-   *  nothing. The route decides; this file names no route. */
+   *  no item (its other links stay). The route decides; this file names no route. */
   readonly itemHref?: ItemHref;
+  /** Where a card's pull request and commit references open: the project list's repositories (`useRepoSlugs`, D-9979). Absent, a
+   *  card links no pull request or commit, and a qualified one stays words. The route reads it; this file reads no list. */
+  readonly repoSlugs?: RepoSlugs;
   /** The notice for a call's address the route could not forward to its programme's Decisions tab (programme console C3,
    *  `callRedirectOf`), in words, or absent. */
   readonly callNotice?: { readonly at: 'gone' | 'unheard'; readonly words: string };
@@ -81,22 +86,31 @@ export interface WaitingScreenProps {
 /** An item reference's page, or null (D-8194). */
 type ItemHref = (id: number) => string | null;
 
-/** The items a card's text names that are items, other than the card's own, each linked once, in the order first named
- *  (D-8194). The card is one button and a link cannot sit inside a button, so the links sit on a line of their own under it,
- *  in the row's own list item. Nothing is drawn when the text names no item. */
-function Mentions({ item, note, itemHref }: { item: ItemView; note: string | null; itemHref: ItemHref | null }): ReactNode {
-  if (itemHref === null) return null;
-  const refs = itemRefIds([item.title, item.why, ...(note === null ? [] : [note])])
-    .filter((id) => id !== item.id)
-    .flatMap((id) => { const href = itemHref(id); return href === null ? [] : [{ id, href }]; });
+/** With no repositories (`repoSlugs` absent), a row links no pull request or commit, and a qualified one stays words; a run still links. */
+const NO_OBJECTS: ObjectLinks = { repo: null, measured: [] };
+
+/** The links a card's text names, other than a link to the card itself, each once, in the order first named (D-8194, D-9979):
+ *  the items, pull requests, runs, commits, documents and addresses its title, why and sent-back note name. The card is one
+ *  button and a link cannot sit inside a button, so the links sit on a line of their own under it, in the row's own list item.
+ *  Which links, and their words, are `mentionLinks`' and `mentionWord`'s; an outside link opens in a new tab with no opener
+ *  and an in-app one moves this tab. Nothing is drawn when the text names no link. */
+function Mentions({ item, note, itemHref, runs, repoSlugs }: {
+  item: ItemView; note: string | null; itemHref: ItemHref | null; runs: readonly RunSummary[] | null; repoSlugs: RepoSlugs | null;
+}): ReactNode {
+  const link = useTabLink();
+  const home = homeProjectOf(item.program, runs ?? NO_RUNS);
+  const objects: ObjectLinks = repoSlugs === null ? NO_OBJECTS : { repo: repoSlugs.repoOf(home), measured: repoSlugs.measured };
+  const refs = mentionLinks([item.title, item.why, ...(note === null ? [] : [note])], home, itemHref ?? undefined, objects, item.id);
   if (refs.length === 0) return null;
   return (
     <p className="wl-refs">
       {`${MENTIONS_WORD} `}
       {refs.map((r, i) => (
-        <span key={r.id}>
+        <span key={r.href}>
           {i > 0 && ', '}
-          <TextLink href={r.href} onClick={inAppClick(r.href)}>{itemRefWord(r.id)}</TextLink>
+          {r.external
+            ? <TextLink href={r.href} onClick={(e: MouseEvent<HTMLAnchorElement>) => openExternal(e, r.href)}>{mentionWord(r)}</TextLink>
+            : <TextLink {...link(r.href)}>{mentionWord(r)}</TextLink>}
         </span>
       ))}
     </p>
@@ -124,8 +138,9 @@ function ClassLabel({ word, proof }: { word: unknown; proof?: string | undefined
 /** What the list draws of the controls an item or a cap carries: the sheets' openers, the runs they name, and whether they act. */
 interface RowActs { readonly acts: ItemActs; readonly runs: readonly RunSummary[] | null; readonly enabled: boolean }
 
-function ItemRow({ item, now, onOpen, current, rowActs, itemHref }: {
+function ItemRow({ item, now, onOpen, current, rowActs, itemHref, runs, repoSlugs }: {
   item: ItemView; now: number; onOpen: (id: number) => void; current: boolean; rowActs: RowActs | null; itemHref: ItemHref | null;
+  runs: readonly RunSummary[] | null; repoSlugs: RepoSlugs | null;
 }): ReactNode {
   const note = cameBackNote(item);
   const back = cameBack(item);
@@ -156,7 +171,7 @@ function ItemRow({ item, now, onOpen, current, rowActs, itemHref }: {
       {/* The operator's two answer marks (Overlord W1), beside the row's button, never inside it; off on a saved copy. */}
       {/* Fail closed: a row drawn with no acts says nothing about the page being current, so its boxes are off. */}
       <AnswerMarkBoxes item={item} current={rowActs !== null && rowActs.enabled} />
-      <Mentions item={item} note={back ? note : null} itemHref={itemHref} />
+      <Mentions item={item} note={back ? note : null} itemHref={itemHref} runs={runs} repoSlugs={repoSlugs} />
     </li>
   );
 }
@@ -200,16 +215,20 @@ function QuestionButton({ q, now, onOpen, ask, current }: {
 
 /** One programme's rows: its items, its sessions' questions and its sessions stopped on a usage limit, as the list draws them, and as the list beside an open item
  *  draws them, with that item marked current (plan PL9). */
-export function ItemRows({ rows, now, onOpenItem, onOpenSession, currentId = null, rowActs = null, itemHref = null, asks }: {
+export function ItemRows({ rows, now, onOpenItem, onOpenSession, currentId = null, rowActs = null, itemHref = null, asks, runs = null, repoSlugs }: {
   rows: readonly Row[]; now: number; onOpenItem: (id: number) => void; onOpenSession: (id: string) => void; currentId?: number | null;
   rowActs?: RowActs | null; itemHref?: ItemHref | null;
   /** The view's live asks (answer marks B); absent, no question row draws a box. */
   asks?: readonly AskMarkRow[];
+  /** The runs a row's programme home is read from (its document links); absent, a document path stays words. */
+  runs?: readonly RunSummary[] | null;
+  /** Where a row's pull request and commit references open (`useRepoSlugs`); absent, a row links no pull request or commit. */
+  repoSlugs?: RepoSlugs;
 }): ReactNode {
   return (
     <ul className="wl-items">
       {rows.map((row) => {
-        if (row.kind === 'item') return <ItemRow key={`i${row.item.id}`} item={row.item} now={now} onOpen={onOpenItem} current={row.item.id === currentId} rowActs={rowActs} itemHref={itemHref} />;
+        if (row.kind === 'item') return <ItemRow key={`i${row.item.id}`} item={row.item} now={now} onOpen={onOpenItem} current={row.item.id === currentId} rowActs={rowActs} itemHref={itemHref} runs={runs} repoSlugs={repoSlugs ?? null} />;
         // A usage-limit row carries its own two controls (D-8123); tapping the row itself opens nothing.
         if (row.kind === 'limit') return <LimitWaitRow key={`l${row.limit.sessionId}`} limit={row.limit} now={now} />;
         if (row.kind === 'cap') return <CapRow key={`c${row.run.id}`} run={row.run} rowActs={rowActs} />;
@@ -223,10 +242,12 @@ export function ItemRows({ rows, now, onOpenItem, onOpenSession, currentId = nul
 /** One programme's block of a list: its heading in its hue, and its rows. The combined list draws one per group, and so does
  *  the list beside an open item (plan PL9), which passes the open item as `currentId`. `specHref` is the programme's pinned spec
  *  in the Docs reader (`programmeSpecHref`, PL10, D-7952): the combined list passes it, and null or absent draws no Spec link. */
-export function ListGroup({ group, runs, hue, now, onOpenItem, onOpenSession, currentId = null, specHref = null, rowActs = null, itemHref = null, asks }: {
+export function ListGroup({ group, runs, hue, now, onOpenItem, onOpenSession, currentId = null, specHref = null, rowActs = null, itemHref = null, asks, repoSlugs }: {
   group: ProgrammeGroup; runs: readonly RunSummary[] | null; hue: string | null; now: number;
   onOpenItem: (id: number) => void; onOpenSession: (id: string) => void; currentId?: number | null; specHref?: string | null;
   rowActs?: RowActs | null; itemHref?: ItemHref | null; asks?: readonly AskMarkRow[];
+  /** Where a row's pull request and commit references open (`useRepoSlugs`); absent, a row links no pull request or commit. */
+  repoSlugs?: RepoSlugs;
 }): ReactNode {
   const heard = runs ?? NO_RUNS;
   const title = group.program === null ? NO_PROGRAMME_WORD : programmeTitle(group.program, heard);
@@ -243,8 +264,8 @@ export function ListGroup({ group, runs, hue, now, onOpenItem, onOpenSession, cu
         {ended && <span className="wl-gwave" data-ended="true">{WAITS_ON_WORDS.ended}</span>}
         <SpecLink href={specHref} programme={title} className="wl-gspec" />
       </div>
-      <ItemRows rows={group.rows} now={now} onOpenItem={onOpenItem} onOpenSession={onOpenSession} currentId={currentId} rowActs={rowActs} itemHref={itemHref}
-                {...(asks === undefined ? {} : { asks })} />
+      <ItemRows rows={group.rows} now={now} onOpenItem={onOpenItem} onOpenSession={onOpenSession} currentId={currentId} rowActs={rowActs} itemHref={itemHref} runs={runs}
+                {...(asks === undefined ? {} : { asks })} {...(repoSlugs === undefined ? {} : { repoSlugs })} />
     </section>
   );
 }
@@ -460,6 +481,7 @@ export function WaitingScreen(props: WaitingScreenProps): ReactNode {
                   <ListGroup key={keyOf(g.program)} group={g} runs={runs} now={now}
                              onOpenItem={(id) => props.onOpenItem(id, list)} onOpenSession={props.onOpenSession}
                              hue={g.program === null ? null : hues.get(g.program) ?? null} rowActs={rowActs} itemHref={props.itemHref ?? null} asks={liveAsks}
+                             {...(props.repoSlugs === undefined ? {} : { repoSlugs: props.repoSlugs })}
                              specHref={g.program === null ? null : programmeSpecHref(g.program, view.goals, heardRuns)} />
                 ))}
               </div>

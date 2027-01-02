@@ -1,6 +1,6 @@
 // `itemPlainText` (shared/itemText.ts): item Markdown as one plain line for every summary surface.
 import { describe, expect, it } from 'vitest';
-import { MAX_DEPTH, itemPlainLines, itemPlainText, itemPlainTextSteps } from '../../shared/itemText';
+import { MAX_DEPTH, PROSE_DROPPED, itemPlainLines, itemPlainText, itemPlainTextSteps, itemProseText } from '../../shared/itemText';
 
 const p = itemPlainText;
 
@@ -87,6 +87,34 @@ describe('itemPlainLines: the same projection, line by line (fix round 1, F6)', 
   });
   it('a line with no marks is kept as written, its whitespace collapsed', () => {
     expect(itemPlainLines('  end the run  \nsrc/*.ts stays')).toBe('end the run\nsrc/*.ts stays');
+  });
+});
+
+// Wave 275 (I1): the list's Mentions line splits the text the item page draws as prose: no code, no link address.
+describe('itemProseText: the prose of an item text, for the splitter the list draws its Mentions line by', () => {
+  // D-10009 (fix round 2 of wave 275): a dropped inline span leaves `PROSE_DROPPED` between spaces, which the item splitter
+  // reads as a name a reference after it may belong to.
+  const D = PROSE_DROPPED;
+  it('inline code is dropped and leaves the dropped mark between spaces, so its neighbours do not glue', () => {
+    expect(itemProseText('Pinned `b00b4ab4a0`.')).toBe(`Pinned ${D} .`);
+    expect(itemProseText('a`x`b')).toBe(`a ${D} b`);
+    expect(itemProseText('use ``a ` b`` here')).toBe(`use ${D} here`);
+  });
+  it('a fenced block is dropped whole, its fence lines too', () => {
+    expect(itemProseText('Log:\n```sh\nPR #12 run 7\n```\nthen b00b4ab4a0')).toBe('Log: then b00b4ab4a0');
+    expect(itemProseText('~~~\nplain\n~~~')).toBe('');
+  });
+  it('a link or an image is dropped whole, its words and its address, leaving the dropped mark', () => {
+    expect(itemProseText('[x](#12)')).toBe(D);
+    expect(itemProseText('a [x](#12) and ![alt](https://example.com/a.png)b')).toBe(`a ${D} and ${D} b`);
+    expect(itemProseText('[`code` words](#12)')).toBe(D);
+    expect(itemProseText('[PR #12](https://github.com/owner-b/repo-b/pull/12) landed')).toBe(`${D} landed`);
+  });
+  it('an autolink keeps its address, as the plain projection does', () => {
+    expect(itemProseText('see <https://example.com/a>')).toBe(itemPlainText('see <https://example.com/a>'));
+  });
+  it('a text with no code and no link is the plain projection, whitespace aside', () => {
+    for (const t of ['Merged as PR #12 (review run 31)\n\nsee item 4 *now*', 'src/*.ts stays', '  end   the run  ']) expect(itemProseText(t)).toBe(itemPlainText(t));
   });
 });
 

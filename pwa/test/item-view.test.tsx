@@ -681,6 +681,65 @@ describe('the item view: the spec one tap away, and links that work (PL10)', () 
   });
 });
 
+// Object references in item text (D-9977): a pull request or commit opens in the programme's repository, a run in the console.
+describe('the item view: pull request, run and commit references open their objects (D-9977)', () => {
+  const PROG = { name: 'Programme A', hue: null, href: '/programmes/prog-a', specHref: null, homeProject: 'project-a' };
+  const WHY = 'Landed in PR #12 at b00b4ab4a0; review run 31 passed.';
+
+  it('with the repository: the pull request and commit open on the host, in a new tab with no opener; the run opens in the console', () => {
+    show(itemView({ why: WHY }), { programme: { ...PROG, repo: 'owner-a/repo-a' } });
+    const pull = screen.getByRole('link', { name: 'PR #12' });
+    expect(pull).toHaveAttribute('href', 'https://github.com/owner-a/repo-a/pull/12');
+    expect(pull).toHaveAttribute('target', '_blank');
+    expect(pull.getAttribute('rel')).toContain('noopener');
+    expect(screen.getByRole('link', { name: 'b00b4ab4a0' })).toHaveAttribute('href', 'https://github.com/owner-a/repo-a/commit/b00b4ab4a0');
+    expect(screen.getByRole('link', { name: 'review run 31' })).toHaveAttribute('href', '/runs/31');
+  });
+
+  it('with no repository: no pull request or commit link, and the run link remains', () => {
+    show(itemView({ why: WHY }), { programme: { ...PROG, repo: null } });
+    expect(screen.queryByRole('link', { name: 'PR #12' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'b00b4ab4a0' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'review run 31' })).toHaveAttribute('href', '/runs/31');
+    expect(document.querySelector('.wi-text')!.textContent).toBe(WHY);
+  });
+
+  it('with neither field the item page draws what it drew before: no object link at all', () => {
+    show(itemView({ why: WHY }), { programme: PROG });
+    expect(screen.queryByRole('link', { name: 'review run 31' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'PR #12' })).toBeNull();
+  });
+
+  it('a qualified reference opens in its repository when that is a measured one', () => {
+    show(itemView({ why: 'Also see owner-c/repo-c#9 and owner-b/repo-b#4.' }),
+      { programme: { ...PROG, repo: 'owner-a/repo-a', measuredRepos: ['owner-a/repo-a', 'owner-c/repo-c'] } });
+    expect(screen.getByRole('link', { name: 'owner-c/repo-c#9' })).toHaveAttribute('href', 'https://github.com/owner-c/repo-c/pull/9');
+    expect(screen.queryByRole('link', { name: 'owner-b/repo-b#4' })).toBeNull();
+  });
+
+  it('a call, a wave and a deviation number draw no link', () => {
+    show(itemView({ why: 'Per call 6653 in wave 275, see D-9977.' }), { programme: { ...PROG, repo: 'owner-a/repo-a', measuredRepos: ['owner-a/repo-a'] } });
+    expect(document.querySelector('.wi-text')!.querySelectorAll('a')).toHaveLength(0);
+  });
+
+  // Call 6791 (review 6470 F1): a refused writer's link draws a reference in its words as words, never the home repository's
+  // object; an address in its words still links, drawn as where it opens.
+  it('a refused link whose words hold a reference and addresses: the reference stays words, each address links with its host', () => {
+    const why = '[PR #12 per https://example.com/x and https://Example.com/y](http://ghe.example/z)';
+    show(itemView({ why }), { programme: { ...PROG, repo: 'owner-a/repo-a', measuredRepos: ['owner-a/repo-a'] } });
+    const box = document.querySelector('.wi-text')!;
+    expect(screen.queryByRole('link', { name: /PR #12/ })).toBeNull();
+    expect(box.innerHTML).not.toContain('owner-a/repo-a');
+    const outside = [...box.querySelectorAll('a')].map((a) => [a.textContent, a.getAttribute('href'), a.getAttribute('target'),
+      a.nextElementSibling?.classList.contains('wi-link-host') ? a.nextElementSibling.textContent : null]);
+    expect(outside).toEqual([
+      ['https://example.com/x', 'https://example.com/x', '_blank', null],
+      ['https://Example.com/y', 'https://example.com/y', '_blank', ' (example.com)'],
+    ]);
+    expect(box.textContent?.startsWith('PR #12 per https://example.com/x and https://Example.com/y')).toBe(true);
+  });
+});
+
 describe('an end-request item in the item view (Task 24, spec 2026-11-04 §10; D-8076)', () => {
   const live = runFixture(7, 'coord', 'w-7');
   const endItem = (over: Partial<ReturnType<typeof itemView>> = {}) => itemView({
