@@ -23,7 +23,7 @@ import { wireCmd } from '../src/remote/runner.js';
 
 // Each arm runs in its own database. Collect every discrepancy, including those after a failed comparison.
 // @promise OVD-S286,OVD-S287,OVD-S288,OVD-S289
-it.fails('binds admitted work to its selected harness and verifies the exact published delivery', async () => {
+it('binds admitted work to its selected harness and verifies the exact published delivery', async () => {
   const root = mkdtempSync(path.join(tmpdir(), 'worker-choice-'));
   const stores: CoordStore[] = [];
   const template = path.join(root, 'coord.db');
