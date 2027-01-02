@@ -29,6 +29,7 @@ import {
   type RouteFields, type RunKind, type RunRefuseCode, type RunState, type SkillState, type SpawnVerdict,
 } from '../../../shared/api.js';
 import { readSkillState, skillDirFor } from '../skillstate.js';
+import { referenceHarness, selectWorker, workerBinding, type WorkerHarness } from './workerHarness.js';
 import { SKILL_PREFLIGHT_EVENT } from './skillInstall.js';
 import type { AttributionRead } from './openRun.js';
 import { childBindGate, type ChildBindVerdict } from './childBind.js';
@@ -97,6 +98,8 @@ export const kickoffPrefixFor = (kind: RunKind): string =>
 export type ClearResult = { ok: true } | { ok: false; error: string };
 
 export interface DispatchRunDeps {
+  /** Omitted on legacy reference-only stores. A participating store must keep its binding on every call. */
+  readonly workerHarness?: WorkerHarness;
   coord: CoordStore;
   io: FleetIO; cfg: CcrcConfig; runCcd: RunCcd; fleetState?: FleetState;
   /**
@@ -874,7 +877,8 @@ export async function dispatchRun(
   let caps = capsMeasured(coord, deps.hostMachine, null, false, deps.adaptiveLanePass);
   let resumeFree = false;
   let freedSlotAdmitted = false;
-  const workerFacts = deps.workerFacts;
+  const { harness, workerFacts } = run.kind === 'work' ? workerBinding(coord, deps)
+    : { harness: referenceHarness, workerFacts: deps.workerFacts };
   if (admitMarkerRefusal(names) === null && caps.overConcurrency !== null && workerFacts !== undefined) {
     if (!capCountsWorkingArmed(coord)) {
       deferShadow(coord, deps, 'dispatch', () => shadowDispatchRecord(coord, workerFacts, deps, id));
@@ -894,9 +898,16 @@ export async function dispatchRun(
     }
     return halt;
   }
+  const choice = run.kind === 'work' ? selectWorker(harness, {
+    id, kind: 'work', project: run.project, program: run.program, sessionId: run.sessionId,
+    childSlug, route: plannedRoute, routeDefaulted,
+  }, run.claimedBy) : { kind: 'reference' } as const;
+  if (choice.kind === 'held') return { ok: false, kind: 'unsupported' };
+  const prepared = choice.kind === 'alternative' ? choice : null;
   // D-8121: an older ccd refuses a `browser` routing field by name, on the minting argv and on `ccd route` alike, so a box
   // without `browser-route-v1` gets the wave's route without it, and the omission is journalled.
-  const browserCap = routeForBrowserCap(plannedRoute, capSupported(deps.fleetState, BROWSER_ROUTE_CAP));
+  const browserCap = prepared !== null ? { route: plannedRoute, dropped: false }
+    : routeForBrowserCap(plannedRoute, capSupported(deps.fleetState, BROWSER_ROUTE_CAP));
   if (browserCap.dropped) coord.recordRunEvent(id, 'coordinator', 'route-omitted:no-browser-route-cap');
   const routeFields = browserCap.route;
 
@@ -940,7 +951,11 @@ export async function dispatchRun(
   // journal shows two actors for the two acts, the open's and the dispatch's.
   const dispatchDec = sweepDec(deps.fleetState, `run:${run.id} dispatch`);
 
-  const bound = run.sessionId === null
+  const bound: Bound | DispatchHalt = prepared !== null
+    ? { sessionId: prepared.destination.sessionId, workspace: prepared.destination.workspace, branch: prepared.destination.branch,
+        wrapper: null, resumed: false, liveGate: null, adopted: false, adoptedSpawn: null,
+        defaultOmitted: false, spawnConversation: null }
+    : run.sessionId === null
     ? await spawnFresh(deps, run, routeFields, childSlug, dispatchDec, routeDefaulted)
     : await resumeBound(deps, run, run.sessionId, dispatchDec);
   if ('ok' in bound) return bound;
@@ -951,10 +966,13 @@ export async function dispatchRun(
 
   // The hold: claimed AS SOON AS the session id exists, and on a resume BEFORE the injected `/clear` (R7: the `/clear`
   // fires a SessionStart whose card quotes the hold file, so the hold must already be there).
-  const holdArgv = CCD_ARGV.wsHold(sessionId, hold.reason, dispatchDec);
-  if (!ccdCan(deps.fleetState, 'wsHold')) return { ok: false, kind: 'unsupported' };
-  const holdRes = await deps.runCcd(holdArgv);
-  if (!holdRes.ok) return { ok: false, kind: 'fleetFailed', stderr: holdRes.stderr };
+  // An inactive destination's host already owns its hold. No terminal operation may target it.
+  if (prepared === null) {
+    const holdArgv = CCD_ARGV.wsHold(sessionId, hold.reason, dispatchDec);
+    if (!ccdCan(deps.fleetState, 'wsHold')) return { ok: false, kind: 'unsupported' };
+    const holdRes = await deps.runCcd(holdArgv);
+    if (!holdRes.ok) return { ok: false, kind: 'fleetFailed', stderr: holdRes.stderr };
+  }
 
   // Routing spec §5.3: a resumed worker is routed by calling the `route` verb on its session. ONE ARGV, EVERY PAIR
   // (fix round 2, finding #3): `cmd_route` validates every `--set` pair before its write loop touches the registry,
@@ -1016,6 +1034,7 @@ export async function dispatchRun(
   // site in step 7 (D-47), which is where a reader looking for "why is the brief
   // gated" will go.
   const briefQueued = !resumed || clearedAt !== null;
+  if (prepared !== null && !prepared.current()) return { ok: false, kind: 'unsupported' };
   const adv = coord.dispatchRun({ runId: id, sessionId, workspace: bound.workspace, branch: bound.branch, resumed,
     clearedAt, items: itemTitles, intents: intentKeys, briefQueued, clearError, conversation,
     // The SUFFIX is a `SpawnVerdict`, never a raw rc — and never the word
@@ -1062,7 +1081,7 @@ export async function dispatchRun(
   // precondition above (`:190`, Task 4) already refused a `kind:'unknown'`
   // row before this function ever reaches an irreversible act — `unknown`
   // never lands here, so the narrower union is not a lie.
-  const skillState = await readSkillState(
+  const skillState = prepared !== null ? 'unmeasurable' : await readSkillState(
     deps.io, bound.wrapper === null ? undefined : deps.configDir(bound.wrapper),
     skillDirFor(run.kind as 'work' | 'review'));
   coord.recordRunEvent(id, 'coordinator', `${SKILL_PREFLIGHT_EVENT}${skillState}`);
