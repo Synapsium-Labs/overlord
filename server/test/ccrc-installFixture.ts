@@ -948,6 +948,13 @@ export { SUITE_CASE_MS };
  *  The collector suite's budget uses `scaled` alone, which has no such floor. */
 export const installBudgetMs = (runs: number): number =>
   Math.max(platformDeadline(INSTALL_CASE_BASE_MS + runs * INSTALL_RUN_MS), SUITE_CASE_MS);
+/** When `runInstallTty` kills its terminal and answers -1 (#6067): the budget of one install, so a slow install finishes
+ *  and a hung one is still killed. Already scaled and platform-adjusted by the formula. */
+export const INSTALL_TTY_GUARD_MS = installBudgetMs(1);
+/** The bound of the `beforeAll` that awaits such a run (#6067). It stays above the guard, so a hung install reads as the
+ *  guard's -1 with its transcript and never as a bare runner timeout. Written from its own count, not from the guard, so
+ *  neither can move past the other unseen: the pin in `ccrc-install-tree.test.ts` holds the order and both callers. */
+export const INSTALL_TTY_HOOK_MS = installBudgetMs(2);
 /** Every `ccrc install` `runInstall` has spawned in this process; `itInstalls` reads it before and after a case. */
 let installerRuns = 0;
 /** The one writer of that count: a runner calls it with the argv it is about to spawn, and only the `install` verb counts
@@ -1363,10 +1370,11 @@ export function runInstallTty(home: string, args: string[], entries: string[]): 
       clearTimeout(timer);
       resolve({ code, stdout: out, stderr: '' });
     };
-    // A Darwin deadline (D-8398), measured: a whole fleet install on this pty ran past the 19 s guard on the Mac (cut at
-    // 19.2 s and 19.7 s, macos.yml run 47628446721, both runs still in doctor's checks; one install alone took 18 to 22 s
-    // there), so the guard fired and the case read the -1 below as the run's exit. Slow there, never a hang.
-    const timer = setTimeout(() => { p.kill(); finish(-1); }, platformDeadline(19_000));
+    // The guard was a fixed 19 s, and slow installs ran past it, each read as the -1 below. On the Mac (D-8398,
+    // measured): cut at 19.2 s and 19.7 s, macos.yml run 47628446721, both runs still in doctor's checks; one install alone
+    // took 18 to 22 s there, so it got a Darwin deadline. On a busy Linux shard (#6067): cut at about 19.1 s, twice, where
+    // the same install takes about 10 s on a quiet one. Slow there, never a hang, so the guard is now one install's budget.
+    const timer = setTimeout(() => { p.kill(); finish(-1); }, INSTALL_TTY_GUARD_MS);
     p.onData((d) => {
       out += d;
       // One entry per prompt SEEN, so a run that refuses before the second
