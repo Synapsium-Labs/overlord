@@ -324,6 +324,7 @@ const NOT_REFUSED: Readonly<Record<string, readonly [DoorClass, string]>> = {
   'POST /api/continuity/quiz-baseline/live': ['programme-ownership', 'attribution, then `claimsProgramme` (the quiz\'s programme), then the baseline'],
   'POST /api/mail/:id/ack': ['stays-open', 'the Overlord acks its own deliveries: its timer mail reaches it as mail (question 5)'],
   'POST /api/linear/proxy/search': ['stays-open', 'a read sent as a POST (question 7)'],
+  'POST /api/kit/document/plan': ['stays-open', 'a read sent as a POST: it previews an edited kit document and writes nothing (Kit W26)'],
   // The credential gateway (Kit W4): a live pass answers through `linearProxyAnswer` with the caller's id, so a Linear write
   // meets the entry's one `refuseOtherLane` as the proxy's routes do (`gateway-routes.test.ts`, the Overlord's body case).
   'POST /api/gateway/tools': ['stays-open', 'a read sent as a POST: it lists tool names and calls no service'],

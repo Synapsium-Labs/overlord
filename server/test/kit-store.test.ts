@@ -339,6 +339,17 @@ describe('the one writer of the kit tables', () => {
     expect(holders((f) => readFileSync(f, 'utf8'))).toEqual(['kit/kitStore.ts']);
   });
 
+  it('a layer row and a trust each have one operator\'s statement, which the doors, an install and the kit document share (Kit W26)', () => {
+    const src = readFileSync(path.join(srcRoot, 'kit/kitStore.ts'), 'utf8');
+    const count = (re: RegExp): number => src.match(re)?.length ?? 0;
+    // The seed's own insert, which never overwrites, and `layerIn`'s, which does.
+    expect([count(/INSERT INTO kit_layers\b/g), count(/ON CONFLICT\(scope, key\) DO UPDATE/g), count(/UPDATE kit_sources\b/g)]).toEqual([2, 1, 1]);
+    const body = src.slice(src.indexOf('export function applyKitDocument('), src.indexOf('// ─── Package installs'));
+    expect(body, 'the document writer moved: re-point this slice').toContain('trustIn(db, ');
+    expect(body).toContain('layerIn(db, ');
+    expect(body, 'the document writer has a statement or an event of its own').not.toMatch(/\.prepare\(|\.exec\(|appendEvent\(/);
+  });
+
   it('sees the install tables\' writes (Kit W25): kit_installs and kit_package_templates are held to kitStore.ts too', () => {
     for (const sql of ['INSERT INTO kit_installs (id) VALUES (1)', 'UPDATE kit_installs SET state = 1', 'INSERT OR REPLACE INTO kit_package_templates (name) VALUES (1)',
       'DELETE FROM kit_package_templates']) expect(WRITE.test(sql), sql).toBe(true);

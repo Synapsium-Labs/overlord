@@ -86,7 +86,9 @@ const EXEMPT_BUT_AUTHENTICATED = new Set(
    // Settings S1: the settings document, the console with a session; the settings CLI through `ccrc-api` cookieless from S6.
    'GET /api/settings',
    // Kit W26: the kit read as one JSON document, the console with a session, `ccrc kit show` through `ccrc-api` cookieless.
-   'GET /api/kit/document']);
+   'GET /api/kit/document',
+   // …and its preview, a read sent as a POST: the console with a session, the terminal through `ccrc-api` from slice 4.
+   'POST /api/kit/document/plan']);
 
 /** DERIVED from `EXEMPT`'s own reason strings, and asserted equal to the
  *  hand-written set above (review round 1, I3+I4): a NINTH entry — `GET
@@ -226,7 +228,8 @@ const ROUTES: ScannedRoute[] = [
   // Settings S2: Check and Apply, `POST /api/settings/plan` and `POST /api/settings/apply`, session-gated and NOT EXEMPT, no
   // box token; Apply asks the account gate, so it is FLAG_AWARE, and Plan answers dark (D-9656).
   ...scanRoutes('settings/applyRoutes.ts'),
-  // Kit W26: `GET /api/kit/document`, an exempt-but-authenticated read IN EXEMPT, registered from `server.ts`.
+  // Kit W26: `GET /api/kit/document` and its preview `POST /api/kit/document/plan`, exempt-but-authenticated reads IN EXEMPT, and the
+  // operator's `PUT /api/kit/document`, NOT EXEMPT and FLAG_AWARE, registered from `server.ts`.
   ...scanRoutes('kit/documentRoutes.ts'),
 ];
 
@@ -1107,8 +1110,11 @@ describe('the scanner is looking at something', () => {
     // 454 with the kit document (Kit W26), `GET /api/kit/document` in `kit/documentRoutes.ts`, a routes file of its own: an
     // exempt-but-authenticated read IN EXEMPT. The HTTP half 450 -> 451, the gated count stays 302 (451 - 149), the
     // exempt-HTTP count 148 -> 149.
-    expect(ROUTES.length).toBe(454);
-    expect(scanRoutes('kit/documentRoutes.ts').length).toBe(1);
+    // 456 with its preview, `POST /api/kit/document/plan`, a read sent as a POST and the same dual credential IN EXEMPT, and its apply,
+    // `PUT /api/kit/document`, session-gated and NOT EXEMPT, behind the account gate, no box token (in FLAG_AWARE). The HTTP half
+    // 451 -> 453, the gated count 302 -> 303 (453 - 150), the exempt-HTTP count 149 -> 150.
+    expect(ROUTES.length).toBe(456);
+    expect(scanRoutes('kit/documentRoutes.ts').length).toBe(3);
     expect(scanRoutes('kit/twgRoutes.ts').length).toBe(9);
     expect(scanRoutes('kit/installRoutes.ts').length).toBe(4);
     expect(scanRoutes('coord/productsRoutes.ts').length).toBe(9);
@@ -1314,7 +1320,7 @@ describe('the scanner is COMPLETE — measured against Fastify\'s own route tabl
     const w = await openApp(); app = w.app;
     const real = realRouteTable(app);
     expect([...real].filter((r) => r.startsWith('UNPARSED'))).toEqual([]);
-    // 454 scanned + the static wildcard when the bundle is built.
+    // 456 scanned + the static wildcard when the bundle is built.
     // (59 stood here across several waves; the account-pools merge is where
     // it was finally re-measured, not where it went stale.)
     expect(real.size).toBe(ROUTES.length + (HAS_PWA ? 1 : 0));
@@ -1500,6 +1506,8 @@ describe('EXEMPT is complete in both directions', () => {
       'POST /api/items/:id/confirm',
       'POST /api/items/:id/return',
       'POST /api/items/:id/withdraw',
+      // Kit W26: the kit document's preview, a read sent as a POST, the same dual credential as the read.
+      'POST /api/kit/document/plan',
       'POST /api/landing/entries', 'POST /api/landing/order',
       // Delegation wave 5 PR8: a lease parent's Retain, box-token gated, cookieless through `ccrc-api` (gate.ts reason 2).
       'POST /api/leases/:lease/retain',
@@ -2132,6 +2140,9 @@ describe('with CCRC_AUTH off — the shipped default', () => {
     // The seed apply stays in the comparison: the sweep's fleet does not advertise its cap, so dark `auth-off` and
     // authenticated `unsupported` are both 501.
     'PUT /api/kit/layers/:scope/:key', 'PUT /api/kit/sources/:name',
+    // The kit document's apply (Kit W26) asks the account gate with `cap: null` before its body is read, so dark it answers `auth-off`
+    // (501), and authenticated without a body 400: BY DESIGN. Its read and its preview answer dark and stay in the sweep.
+    'PUT /api/kit/document',
     // The comment destination read (spec 2026-11-30 §8, SC1): the account gate with `cap: null` and no step-up, refused while
     // sign-in is off before any read, so dark it answers `auth-off` (501): BY DESIGN (a comment is written in the operator's name).
     'GET /api/doc-comments/destination',
@@ -2259,6 +2270,7 @@ describe('with CCRC_AUTH off — the shipped default', () => {
       'PUT /api/flows/default',
       'PUT /api/flows/templates/hidden',
       'PUT /api/items/:id/secret',
+      'PUT /api/kit/document',
       'PUT /api/kit/layers/:scope/:key',
       'PUT /api/kit/sources/:name',
       'PUT /api/linear/connection',
@@ -2271,7 +2283,7 @@ describe('with CCRC_AUTH off — the shipped default', () => {
   });
 
   it('the gate changes the status of EXACTLY the gated routes, and of nothing else', async () => {
-    // THE PROPERTY, in one loop over all 451 HTTP routes, with THREE probes each:
+    // THE PROPERTY, in one loop over all 453 HTTP routes, with THREE probes each:
     // dark, armed-anonymous, and armed-with-a-live-session. Comparing dark
     // against AUTHENTICATED is what makes this a real status assertion for the
     // gated routes too (review R1) — the earlier version asserted only
@@ -2335,7 +2347,7 @@ describe('with CCRC_AUTH off — the shipped default', () => {
           }
 
           // 3. Armed WITH a live session: identical to dark, for every route that
-          //    is not itself flag-aware — the assertion that covers all 451 HTTP routes, not the 149 exempt.
+          //    is not itself flag-aware — the assertion that covers all 453 HTTP routes, not the 150 exempt.
           //    (Both counts are derived and checked against this very sentence at the
           //    bottom of this file. They read fifty-five and fifteen for several builds
           //    after the tree had grown past both — D-1223.)

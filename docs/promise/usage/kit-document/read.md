@@ -9,7 +9,7 @@ The kit document is the whole kit store as one JSON text: every source with whet
 **In the console**
 
 1. Open **Kit** from Settings.
-2. At the foot of the page, choose **Edit as JSON**. The document opens to read. It cannot be changed here yet.
+2. At the foot of the page, choose **Edit as JSON**. The document opens to read, with a text box below it where you can edit it.
 3. Choose **Copy** to copy the text. If the browser refuses, select the text and copy it by hand.
 
 Choose **Read the document again** after changing the kit elsewhere on the page.
