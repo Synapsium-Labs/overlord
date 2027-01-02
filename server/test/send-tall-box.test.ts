@@ -112,7 +112,7 @@ describe('wave 185, point 1: the resume presses Enter only on a box read whole a
   });
 
   it('our nudge spliced into a recorded 2.1.300 empty box still resumes with one Enter and nothing typed', async () => {
-    const { tmux, calls } = fakeTmux([strandedNudge300(), EMPTIED_300]);
+    const { tmux, calls } = fakeTmux([strandedNudge300(), strandedNudge300(), EMPTIED_300]);
     const res = await sendPrompt({ tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', NUDGE, LANE);
     expect(res).toEqual({ ok: true });
     expect(keys(calls)).toEqual(['Enter']);
@@ -124,7 +124,8 @@ describe('wave 185, point 1: the resume presses Enter only on a box read whole a
     const { tmux, calls } = fakeTmux([`\x1b[39m❯ ${NUDGE}\n`]);
     const res = await sendPrompt({ tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', NUDGE, LANE);
     expect(keys(calls)).not.toContain('Enter');
-    expect(res).toMatchObject({ ok: false, error: 'stash-failed' });
+    expect(calls.filter((c) => c.includes('send-keys')), 'no key and no text at all').toEqual([]);
+    expect(res).toMatchObject({ ok: false, error: 'box-unreadable' });
   });
 });
 

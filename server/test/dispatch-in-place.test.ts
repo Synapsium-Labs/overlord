@@ -29,6 +29,7 @@ import { configDirFor } from '../src/config.js';
 import { testDeps } from './helpers.js';
 import { mkTmp } from './tmpHelpers.js';
 import { okRun } from './coordReadHelpers.js';
+import { drawnBox } from './drawnBox.js';
 
 const PROJECT = 'demo';
 /** The coordinator: it claims the run, and (a self-claimed run) is the session the run is bound to. */
@@ -63,7 +64,7 @@ function build() {
     if (verb === 'capture-pane') {
       const p = CLEAR_PANES[Math.min(cap, CLEAR_PANES.length - 1)]!;
       cap++;
-      return { ran: true, code: 0, stdout: p, stderr: '' };
+      return { ran: true, code: 0, stdout: drawnBox(p), stderr: '' };
     }
     return { ran: true, code: 0, stdout: '', stderr: '' };
   };

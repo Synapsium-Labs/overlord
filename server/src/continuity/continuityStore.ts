@@ -20,6 +20,7 @@ import { isCardRenderer, type CardShown } from '../../../shared/continuity-card.
 import { oweLiveCheckInTx, takeBackLiveCheckInTx } from './owedCheckStore.js';
 import { callsMayHaveEnded, type DebtStep } from './renewalFeed.js';
 import { clearingDeadlineOf } from './renewalRefusal.js';
+import { scopeMarkOf } from './renewalSwitchStore.js';
 import { RESTART_OUTCOMES } from '../../../shared/overlord-readiness.js';
 import {
   TIMER_STATES, cancelActorOf, isTimerCancelReason, timerMoveAllowed, type TimerActor, type TimerCancelReason, type TimerDoor, type TimerState,
@@ -301,11 +302,14 @@ export interface GenRow {
   readonly notVerifiedBy: string | null;
   /** The entry time of the failed stay (`degraded`) the walk in flight left (#5670); null outside such a walk. */
   readonly failedAt: number | null;
-  /** When this `carded` generation's first prompt was first refused with none of it typed (#5670), or null: none waits. While it waits the card's window has not begun, so `deadlineAt` is null (`holdFirstPrompt`). */
+  /** When this `carded` generation's first prompt was first held back (#5670), or null: none waits. While it waits the card's window has not begun, so `deadlineAt` is null (`holdFirstPrompt`). */
   readonly promptWaitsSince: number | null;
   /** How far this generation's first prompt got (#5670): `begun`, written before its first key; `sent`, once the sender said so; or
    *  null. As stored, so a word this build does not know is kept, and says no more than null (`renewalFeed.ts#reminderWithheld`). */
   readonly promptWrite: string | null;
+  /** The count of the renewal switch's changes as this generation's newest live renewal began (#6002), written in the step that began it
+   *  and by nothing after it; null = not known. Its restart is made under that count alone (`lineTarget.ts#scopeMarkVerdict`). */
+  readonly begunUnder: number | null;
 }
 
 /** What a compare-and-set compares: the row's place in its identity's line and both state columns with the walk, as the
@@ -366,7 +370,7 @@ const GEN_COLUMNS = 'id, identity, sessionId, role, term, rowIncarnation, n, sta
   + 'deadlineAt, shadowDeadlineAt, dueSince, dueWhy, dueClass, dueSinceObservedMs, proven, renudged, probeRounds, hostEnded, '
   + 'blind, model, prevModel, lane, host, cardHash, snapshotId, attempts, outcome, resumed, startId, startReportedAt, observed, '
   + 'mintedObservedMs, softRenewalObservedMs, holdOffUntilObservedMs, prevLane, designatedClass, notVerified, '
-  + 'provenBy, notVerifiedBy, failedAt, promptWaitsSince, promptWrite';
+  + 'provenBy, notVerifiedBy, failedAt, promptWaitsSince, promptWrite, begunUnder';
 
 /** The generation functions' statements, prepared once per database: the lane runs every period over a handful of rows,
  *  and compiling the same SQL on every call is most of a pass's cost. */
@@ -436,7 +440,7 @@ function genRowOf(raw: Record<string, unknown>): GenRow | string {
     observed, mintedObservedMs: minted, softRenewalObservedMs: num('softRenewalObservedMs'),
     holdOffUntilObservedMs: num('holdOffUntilObservedMs'), designatedClass: strOrNull(raw.designatedClass),
     notVerified: strOrNull(raw.notVerified), provenBy: strOrNull(raw.provenBy), notVerifiedBy: strOrNull(raw.notVerifiedBy),
-    failedAt: num('failedAt'), promptWaitsSince: num('promptWaitsSince'), promptWrite: strOrNull(raw.promptWrite),
+    failedAt: num('failedAt'), promptWaitsSince: num('promptWaitsSince'), promptWrite: strOrNull(raw.promptWrite), begunUnder: num('begunUnder'),
   };
 }
 
@@ -860,9 +864,12 @@ export function stepGeneration(db: DatabaseSync, id: number, expect: GenExpect, 
       const args: (number | string | null)[] = [next.state, walk, next.cls, checks.proven ? 1 : 0, checks.provenBy, next.renudged ? 1 : 0, next.probeRounds,
         next.hostEnded ? 1 : 0, next.tries, entering && next.state === 'checkpointed' ? now : null, checks.notVerified, checks.notVerifiedBy, walk === null ? null : stay];
       if (entering) args.push(backToStay ?? now, deadlineFor(next.state, now));
+      // A live walk begins here: what it began under is stored with it, and no later step names the column (#6002).
+      const begins = mode === 'live' && expect.walk === null && walk !== null;
+      if (begins) { const mark = scopeMarkOf(db); args.push(mark.ok ? mark.mark : null); }
       if (card !== null) args.push(card.hash, card.snapshotId);
       const w = changedOf(stmt(db, `UPDATE continuity_generations SET ${stateCol} = ?, walk = ?, walkClass = ?, proven = ?, provenBy = ?, renudged = ?, `
-        + `probeRounds = ?, hostEnded = ?, attempts = ?, checkpointedAt = COALESCE(?, checkpointedAt), notVerified = ?, notVerifiedBy = ?, failedAt = ?${entering ? ', promptWaitsSince = NULL, enteredAt = ?' : ''}${deadlineSet}${cardSet} WHERE ${CAS}`)
+        + `probeRounds = ?, hostEnded = ?, attempts = ?, checkpointedAt = COALESCE(?, checkpointedAt), notVerified = ?, notVerifiedBy = ?, failedAt = ?${entering ? ', promptWaitsSince = NULL, enteredAt = ?' : ''}${deadlineSet}${begins ? ', begunUnder = ?' : ''}${cardSet} WHERE ${CAS}`)
         .run(...args, ...casArgs(id, expect)));
       if (w.changed && mode === 'live' && entering) stampGeneration(db, id, next.state, now);
       if (w.changed && mode === 'live' && raw.identity === 'overlord') {
@@ -908,9 +915,11 @@ export function keepClearingDeadline(db: DatabaseSync, g: GenRow): { ok: true; d
 }
 
 /** #5670: a live `carded` generation's first prompt was refused with none of it typed, so it waits, `since` the first such refusal, and the card's window has not begun: no deadline stands, so nothing gives up on the prompt and no reader of the
- *  window calls a card read late. A write of it that had begun provably put nothing in, so that is taken back with it. */
-export function holdFirstPrompt(db: DatabaseSync, id: number, expect: GenExpect, since: number): { changed: boolean } {
-  return cardWindow(db, id, expect, 'promptWaitsSince = ?, deadlineAt = NULL, promptWrite = NULL', [since]);
+ *  window calls a card read late. A write of it that had begun provably put nothing in, so that is taken back with it.
+ *  `typed` (#6002): its text was left in the box, not submitted, and waits for its Enter. Then the write stays stored as begun, which with
+ *  a standing wait says just that, to a new server too: never typed again (`renewalFeed.ts#promptLeftInBox`). */
+export function holdFirstPrompt(db: DatabaseSync, id: number, expect: GenExpect, since: number, typed = false): { changed: boolean } {
+  return cardWindow(db, id, expect, `promptWaitsSince = ?, deadlineAt = NULL, promptWrite = ${typed ? "'begun'" : 'NULL'}`, [since]);
 }
 /** A prompt's wait ends and the window begins at the bound deadline; one that never waited keeps the deadline its mint gave it. */
 const WAIT_ENDS_SQL = 'deadlineAt = CASE WHEN promptWaitsSince IS NULL THEN deadlineAt ELSE ? END, promptWaitsSince = NULL';
@@ -1562,7 +1571,7 @@ export function handoverBefore(db: DatabaseSync, identity: string, liveGeneratio
 
 // ------------------------------------------------------------------------------------------------- the checkpoint
 // `continuity_checkpoints` and `continuity_renew_calls` (Overlord spec §3.3.2 C37, §3.3.11 H12, W1a, the renewal act; its
-// migration). ONE writer, the generations lane, through `putCheckpoint`, `claimRenewCall` and `answerRenewCall`; the card's gatherer
+// migration). ONE writer, the generations lane, through `putCheckpoint`, `claimRenewCall`, `answerRenewCall` and `releaseRenewCall`; the card's gatherer
 // reads the checkpoint of the generation that ended last (`checkpointBefore`); the lane reads `continuity_renew_calls` twice,
 // the calls of one renewal (`renewCallsOf`) and, for the seal's fallback window, the generation's newest earlier episode
 // (`renewEpisodeBefore`), and a coordinator's rulings (`rulingRowsOf`, which reads mail and writes nothing). The seal's window
@@ -1711,6 +1720,18 @@ export function answerRenewCall(db: DatabaseSync, k: RenewCallKey, answer: strin
     const res = stmt(db, 'UPDATE continuity_renew_calls SET answer = ?, waitCause = ?, waitAt = ? WHERE generationId = ? AND episode = ? AND try = ? AND answer IS NULL')
       .run(answer, wait?.cause ?? null, wait?.at ?? null, k.generationId, k.episode, k.try);
     return { ok: true, recorded: Number(res.changes) === 1 };
+  } catch {
+    return { ok: false };
+  }
+}
+
+/** Takes back a claimed try whose call was not made because the session's starts or its registry row could not be read, or because
+ *  another conversation is there (#5670), so the same try is claimed again on a later pass.
+ *  Only while it is unanswered: `released: false` for an answered try and for one never claimed. */
+export function releaseRenewCall(db: DatabaseSync, k: RenewCallKey): { ok: true; released: boolean } | { ok: false } {
+  try {
+    const res = stmt(db, 'DELETE FROM continuity_renew_calls WHERE generationId = ? AND episode = ? AND try = ? AND answer IS NULL').run(k.generationId, k.episode, k.try);
+    return { ok: true, released: Number(res.changes) === 1 };
   } catch {
     return { ok: false };
   }

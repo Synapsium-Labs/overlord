@@ -24,6 +24,7 @@ import {
 import { mkTmp } from './tmpHelpers.js';
 import { seedRoster } from './helpers.js';
 import { fakeTime } from './fakeTime.js';
+import { boxPane } from './inputBoxPane.js';
 
 const ID = 'lane-a-project-a';
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -42,7 +43,7 @@ async function makeApp(): Promise<{ app: FastifyInstance; literals: string[]; en
   let enters = 0;
   const literals: string[] = [];
   const run: Runner = async (_cmd, args) => {
-    if (args[0] === 'capture-pane') return { ran: true, code: 0, stdout: `❯ ${typed.split('\n').join('\n  ')}\n`, stderr: '' };
+    if (args[0] === 'capture-pane') return { ran: true, code: 0, stdout: boxPane(typed.split('\n')), stderr: '' };
     if (args[0] === 'send-keys') {
       const lit = args.indexOf('--');
       if (args.includes('-l') && lit >= 0) {

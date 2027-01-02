@@ -862,9 +862,10 @@ describe('coord.db: migration 4 — runs.dispatchStartedAt', () => {
     // overlord_live_check, the live check the Overlord owes, #5670),
     // and MIGRATIONS[195] (who made a generation's proof and its mark, the failed stay its walk left, and the renewal that began
     // the Overlord's debt, #5670),
-    // and MIGRATIONS[196] (a refused renewal's stored wait, and the first prompt that waits for a reply, #5670).
-    expect(COORD_SCHEMA_VERSION).toBe(197);
-    expect(MIGRATIONS.length).toBe(197);
+    // and MIGRATIONS[196] (a refused renewal's stored wait, and the first prompt that waits for a reply, #5670),
+    // and MIGRATIONS[197] (the renewal switch's scope-change marker, #5670).
+    expect(COORD_SCHEMA_VERSION).toBe(198);
+    expect(MIGRATIONS.length).toBe(198);
   });
 
   it('is ADDITIVE: every column migration 1 wrote is still on the table, unchanged', () => {
@@ -1112,8 +1113,9 @@ describe('coord.db: migration 11— runs.kind and runs.reviews (design 2026-09-1
     // MIGRATIONS[191] (the failed launch checks of an account hold, #5570), and MIGRATIONS[192] (the gateway's cli
     // call record, Kit wave 23), and MIGRATIONS[193] (the twg arm's records, Kit wave 23 PR B), and
     // MIGRATIONS[194] (fair renewal checks, #5670), and MIGRATIONS[195] (who proved a generation, #5670), and
-    // MIGRATIONS[196] (a refused renewal's stored wait, #5670); the migration above is still entry 11.
-    expect(COORD_SCHEMA_VERSION).toBe(197);
+    // MIGRATIONS[196] (a refused renewal's stored wait, #5670), and MIGRATIONS[197] (the scope-change marker, #5670); the
+    // migration above is still entry 11.
+    expect(COORD_SCHEMA_VERSION).toBe(198);
     const row = db.prepare('SELECT kind, reviews FROM runs').get() as { kind: string; reviews: number | null };
     expect(row).toEqual({ kind: 'work', reviews: null });
     db.close();

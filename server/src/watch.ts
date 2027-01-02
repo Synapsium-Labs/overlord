@@ -204,7 +204,7 @@ import type { GenerationHeadroom } from '../../shared/sessionGeneration.js';
 import type { GenerationLaneSample } from './continuity/fleetGeneration.js';
 import { iso } from './continuity/card.js';
 import { hibernatedReadingOf, renewalHoldsMail } from './continuity/renewalFeed.js';
-import { renewalActsOf } from './continuity/renewalWiring.js';
+import { handoverQuestionOf, renewalActsOf } from './continuity/renewalWiring.js';
 import { runOverlordAttempt, runOverlordStartPass, type OverlordLanePort } from './continuity/renewalActs.js';
 import { renewalReadingsOf } from './continuity/renewalReadingsWiring.js';
 import { runTimersLane, timerListingOf } from './continuity/timerLane.js';
@@ -6571,7 +6571,7 @@ export class FleetWatcher {
       const reads = turnReadDeps(this.deps, this);
       const rec = (id: string): SessionRecord | undefined => records.find((r) => r.id === id);
       const lane = this.overlordLane;   // designation B: the write-set before each Overlord renewal, and the deadline sweep's facts
-      const acts = renewalActsOf(this.deps, coord, records, reads, (r) => this.rowAtAct(r), this.stopDoneSerial, this.renewalMemo, lane && ((t) => lane.beforeRenew(t.sessionId)),
+      const acts = renewalActsOf(this.deps, coord, records, reads, (r) => this.rowAtAct(r), this.stopDoneSerial, this.renewalMemo, lane && ((t, guard) => lane.beforeRenew(t.sessionId, guard)),
         lane?.designationPrompted);
       const attempt = await lane?.facts().catch((e: unknown) => { console.warn(`ccrc-server: overlord attempt: facts unread: ${String(e)}`); return undefined; });
       // W1's renewal readings, one wiring (and its memo) per pass; `notLocal` asks the watcher's one memoized resolver (PR B).
@@ -8747,6 +8747,16 @@ export class FleetWatcher {
     return woke;
   }
 
+  /** One box capture for a row parked on `enter-ignored`, before its re-attempt (D-5838): true while the box is neither seen
+   *  changed since the park nor exactly `line`, our own nudge. An unreadable box holds; a row with no baseline takes this one. */
+  private async parkedBoxHolds(store: WatcherCoordPort, d: ReturnType<WatcherCoordPort['dueDeliveries']>[number], line: string, now: number): Promise<boolean> {
+    const box = await readBoxText({ tmux: this.deps.tmux, queue: this.deps.queue }, d.toId).catch(() => null);
+    this.parkProbeAt.set(d.id, now);
+    const seen = parkBoxSeen(box, d.parkBox);
+    if (seen === 'baseline') this.landed(store.baselineParkBox(d.id, box!), 'baselineParkBox', d.id);
+    return seen !== 'changed' && box !== line;
+  }
+
   /** The act on a failed nudge send, by `decideSendFailure`'s answer (guard order in `coord/delivery.ts`). */
   private async actOnSendFailure(store: WatcherCoordPort, d: ReturnType<WatcherCoordPort['dueDeliveries']>[number], error: string, now: number,
                                  gated: (d: ReturnType<WatcherCoordPort['dueDeliveries']>[number], gate: MailGate) => void,
@@ -8962,7 +8972,7 @@ export class FleetWatcher {
     // The renewal act's hold (Overlord W1a): each session's live generation by its `state` column, read once a sweep (a
     // failed read holds nothing, as before the act existed); `renewalHoldsMail` decides, before any attempt is counted.
     const gens = store.liveGenerations();
-    const genState = new Map(gens.ok ? gens.rows.map((g) => [g.sessionId, g.state]) : []);
+    const genOf = new Map(gens.ok ? gens.rows.map((g) => [g.sessionId, g]) : []);
     // D-792's ONE WRITER. Every ordinary gate below calls this and then
     // `continue`s; nothing reads it back. It records WHAT refused the row and
     // for how long, and changes nothing about whether, when or how often the
@@ -8989,7 +8999,7 @@ export class FleetWatcher {
       // and never leaves a session claimed across sweeps.
       this.mailInFlight.add(d.toId);
       try {
-        if (genState.has(d.toId) && renewalHoldsMail(genState.get(d.toId), store.mailOrigin(d.mailId))) { gated(d, 'renewing'); continue; }
+        if (genOf.has(d.toId) && renewalHoldsMail(genOf.get(d.toId)?.state, store.mailOrigin(d.mailId))) { gated(d, 'renewing'); continue; }
         // The recipient's registry record, looked up once and gated on below
         // (the registry ladder); found here, before the cooldown, only because
         // the pace reads its `.child` mark. A lookup, not a gate.
@@ -9385,17 +9395,12 @@ export class FleetWatcher {
         // a box that cannot be read — is held: nothing pressed, nothing typed.
         // The row has still come through every gate above, so a recipient that
         // died is rejected there.
-        if (d.parkedAt !== null && d.parkReason === 'enter-ignored') {
-          const box = await readBoxText({ tmux: this.deps.tmux, queue: this.deps.queue }, d.toId).catch(() => null);
-          this.parkProbeAt.set(d.id, now);
-          const seen = parkBoxSeen(box, d.parkBox);
-          if (seen === 'baseline') this.landed(store.baselineParkBox(d.id, box!), 'baselineParkBox', d.id);
-          if (seen !== 'changed' && box !== nudge.line) {
-            gated(d, 'parked');   // D-5840
-            this.landed(store.holdParked(d.id, now + MAIL_PARK_RETRY_MS), 'holdParked', d.id);
-            continue;
-          }
+        if (d.parkedAt !== null && d.parkReason === 'enter-ignored' && await this.parkedBoxHolds(store, d, nudge.line, now)) {
+          gated(d, 'parked');   // D-5840
+          this.landed(store.holdParked(d.id, now + MAIL_PARK_RETRY_MS), 'holdParked', d.id);
+          continue;
         }
+        const handover = handoverQuestionOf(this.deps, store, genOf.get(d.toId), origin);
         // `refuseIfTurnRunning` only when the live word that delivered is not
         // `idle` (worker stall watch §4.1). It is a tripwire for a build where
         // `shell` stopped meaning idle: the last 8 captured rows showing
@@ -9403,7 +9408,7 @@ export class FleetWatcher {
         // where the line wraps, and on a `--remote-control` pane, which never
         // renders it.
         const res = await sendPrompt({ tmux: this.deps.tmux, queue: this.deps.queue }, d.toId, mailNudgeOf(d.toId, origin, sweepDesignationOf(designation), now, toOverlord).line,
-          { onDraft: 'stash', ...nudge.rule, ownStrandedClear: store.strandedClear(d.toId), holdIfAutoContinueArmed: true,
+          { onDraft: 'stash', ...nudge.rule, ...handover, ownStrandedClear: store.strandedClear(d.toId), holdIfAutoContinueArmed: true,
             refuseIfTurnRunning: turn.via !== 'idle' });
         if (res.ok) {
           this.mailCooldown.set(d.toId, now);
@@ -9426,6 +9431,9 @@ export class FleetWatcher {
           }
           continue;
         }
+        // #6002: the session runs another conversation than the one the handover was asked of, or nobody could say. The row stays queued
+        // as it was, no attempt counted, and the next sweep asks again.
+        if (handover !== null && res.error === 'target-moved') { gated(d, 'renewing'); continue; }
         await this.actOnSendFailure(store, d, res.error, now, gated, sessionProjects, projects);
       } finally {
         this.mailInFlight.delete(d.toId);

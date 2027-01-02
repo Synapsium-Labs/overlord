@@ -24,6 +24,7 @@ import { liveStateReaderOver } from '../src/livestate.js';
 import { testDeps, withFakeClock } from './helpers.js';
 import { mkTmp } from './tmpHelpers.js';
 import { quietAtTestEnd } from './laneQuiet.js';
+import { drawnBox } from './drawnBox.js';
 
 const MIN = 60_000;
 const H = 60 * MIN;
@@ -57,7 +58,7 @@ interface Rig { home: string; coord: CoordStore; w: FleetWatcher; sent: PushPayl
 async function rig(home = mkTmp('ccrc-provider-retry-'), prior?: CoordStore): Promise<Rig> {
   mkdirSync(path.join(home, '.cc-sessions'), { recursive: true });
   const calls: string[][] = [];
-  const pane = { text: '❯ \n' };
+  const pane = { text: drawnBox('❯ \n') };
   const run: Runner = async (_cmd, args) => {
     calls.push([...args]);
     const out = args[0] === 'list-panes' ? `${PID}\n` : args[0] === 'capture-pane' ? pane.text : '';

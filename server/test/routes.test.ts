@@ -23,6 +23,8 @@ import { KeyedQueue } from '../src/inject/queue.js';
 import { openCoordDb } from '../src/coord/db.js';
 import { CoordStore } from '../src/coord/store.js';
 import { fakeTime } from './fakeTime.js';
+import { drawnBox } from './drawnBox.js';
+import { boxPane as drawnRows } from './inputBoxPane.js';
 
 const ID = 'claude-a-project-f';
 
@@ -67,7 +69,7 @@ async function makeApp(
     if (args[0] === 'capture-pane') {
       const pane = resolvedPanes[Math.min(capIdx, resolvedPanes.length - 1)] ?? null;
       capIdx++;
-      return pane === null ? { ran: true, code: 1, stdout: '', stderr: '' } : { ran: true, code: 0, stdout: pane, stderr: '' };
+      return pane === null ? { ran: true, code: 1, stdout: '', stderr: '' } : { ran: true, code: 0, stdout: drawnBox(pane), stderr: '' };
     }
     if (args[0] === 'list-panes') return { ran: true, code: 0, stdout: `${PANE_PID}\n`, stderr: '' };
     return { ran: true, code: 0, stdout: '', stderr: '' };
@@ -422,7 +424,7 @@ describe('write routes', () => {
   const boxPane = (text: string): string => `earlier turn\n${RULE}\n❯ ${text}\n${RULE}\n  👤 team·max\n`;
 
   it('a /prompt body with resume: true resumes the box whole: one Enter, nothing typed', async () => {
-    const { app, calls } = await makeApp([boxPane('hello'), boxPane('')]);
+    const { app, calls } = await makeApp([boxPane('hello'), boxPane('hello'), boxPane('')]);
     const res = await app.inject({ method: 'POST', url: `/api/sessions/${ID}/prompt`, payload: { text: 'hello', resume: true } });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ ok: true });
@@ -448,7 +450,7 @@ describe('write routes', () => {
     expect(sendKeysCalls(empty.calls)).toEqual([]);
     await empty.app.close();
 
-    const own = await makeApp([boxPane('hello'), boxPane('')]);
+    const own = await makeApp([boxPane('hello'), boxPane('hello'), boxPane('')]);
     const ownRes = await own.app.inject({ method: 'POST', url: `/api/sessions/${ID}/prompt`, payload: { text: 'hello', resume: true } });
     expect(ownRes.statusCode).toBe(200);
     expect(ownRes.json()).toEqual({ ok: true });
@@ -524,7 +526,7 @@ describe('write routes', () => {
       if (args[0] === 'capture-pane') {
         const pane = panes[Math.min(capIdx, panes.length - 1)];
         capIdx++;
-        return { ran: true, code: 0, stdout: pane!, stderr: '' };
+        return { ran: true, code: 0, stdout: drawnBox(pane!), stderr: '' };
       }
       if (args[0] === 'list-panes') return { ran: true, code: 0, stdout: `${PANE_PID}\n`, stderr: '' };
       return { ran: true, code: 0, stdout: '', stderr: '' };
@@ -1089,7 +1091,7 @@ describe('prompt route attachment handling', () => {
   it('accepts a staged attachment alongside text, typed as one turn', async () => {
     const { app, calls, home } = await makeApp((home) => [
       'scrollback\n❯ \n',
-      `scrollback\n❯ ${clipOf(home)}\n`,
+      drawnRows([clipOf(home), 'what is this']),
       'scrollback\n❯ \n',
     ]);
     const clip = clipOf(home);

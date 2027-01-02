@@ -389,7 +389,7 @@ describe('wave 257, new behaviour under the rule: the count rule is not a title,
 
 describe('wave 257, green controls: green on main, and after the rule', () => {
   it('a short box in the recorded grammar holding our whole nudge under a plain top is resumed with one Enter', async () => {
-    const { tmux, calls } = fakeTmux([capPane(wrapped(NUDGE, W - 4)), capPane([''])]);
+    const { tmux, calls } = fakeTmux([capPane(wrapped(NUDGE, W - 4)), capPane(wrapped(NUDGE, W - 4)), capPane([''])]);
     const res = await sendPrompt({ tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', NUDGE, LANE);
     expect(res).toEqual({ ok: true });
     expect(keys(calls)).toEqual(['Enter']);

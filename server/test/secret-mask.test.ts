@@ -56,6 +56,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { parseTranscriptLine } from '../src/transcript/parse.js';
 import type { ChatEvent } from '../../shared/api.js';
 import { fakeTime } from './fakeTime.js';
+import { drawnBox } from './drawnBox.js';
 
 // ── assembled credentials ──────────────────────────────────────────────────
 const fill = (n: number, salt: string, alphabet = 'base64url'): string => {
@@ -1691,7 +1692,7 @@ describe('the round-2 review: the drawer, the cost and every write answer (D-599
   };
 
   it('every write route\'s answer reaches its reader masked: a 409 prompt answer whose draft holds a key, and any other write answer', async () => {
-    const app = await writeApp(`❯ export K=${OAT}\n`);
+    const app = await writeApp(drawnBox(`❯ export K=${OAT}\n`));
     app.post('/api/test-echo', async () => ({ ok: false, conflicts: [{ intent: `use ${ORKEY}` }], pane: `$ cat .env\nKEY=${OAT}\n` }));
     try {
       const res = await app.inject({ method: 'POST', url: `/api/sessions/${ID}/prompt`, payload: { text: 'hi' } });
@@ -1845,6 +1846,8 @@ describe('the post-merge audit\'s follow-ups: what the answer hook did not see (
   afterEach(async () => { if (app) await app.close(); app = undefined; });
 
   /** A server over a one-session registry whose capture-pane answers `pane()` (read at every capture). */
+  /** The rules Claude Code draws above and below the input box (#6005). */
+  const RULE10 = '─'.repeat(10);
   const appOver = async (pane: () => string, masker?: SecretMasker, onKeys?: (args: string[]) => void, extra: Partial<Deps> = {}): Promise<FastifyInstance> => {
     const home = mkTmp('ccrc-mask-fu-');
     seedRoster(home);
@@ -1951,7 +1954,7 @@ describe('the post-merge audit\'s follow-ups: what the answer hook did not see (
 
   it('"Send it" presses Enter when the box holds the draft the 409 showed masked, and still refuses box-mismatch for any other draft', async () => {
     let entered = 0;
-    app = await appOver(() => (entered > 0 ? '❯ \n' : `❯ export K=${OAT}\n`), SHAPE_ONLY_MASKER, (args) => { if (args.includes('Enter')) entered++; });
+    app = await appOver(() => (entered > 0 ? `${RULE10}\n❯ \n${RULE10}\n` : `${RULE10}\n❯ export K=${OAT}\n${RULE10}\n`), SHAPE_ONLY_MASKER, (args) => { if (args.includes('Enter')) entered++; });
     const other = await app.inject({ method: 'POST', url: `/api/sessions/${ID}/submit`, payload: { expect: `export J=${SECRET_MASK}` } });
     expect(other.statusCode).toBe(409);
     expect(other.json()).toEqual({ ok: false, error: 'box-mismatch' });
@@ -1959,6 +1962,13 @@ describe('the post-merge audit\'s follow-ups: what the answer hook did not see (
     const res = await app.inject({ method: 'POST', url: `/api/sessions/${ID}/submit`, payload: { expect: `export K=${SECRET_MASK}` } });
     expect(res.json()).toEqual({ ok: true });
     expect(entered).toBe(1);
+  });
+
+  it('"Send it" presses nothing when that box is cut before its closing rule', async () => {
+    let entered = 0;
+    app = await appOver(() => `${RULE10}\n❯ export K=${OAT}\n`, SHAPE_ONLY_MASKER, (args) => { if (args.includes('Enter')) entered++; });
+    const res = await app.inject({ method: 'POST', url: `/api/sessions/${ID}/submit`, payload: { expect: `export K=${SECRET_MASK}` } });
+    expect(res.statusCode).toBe(409); expect(res.json()).toEqual({ ok: false, error: 'box-unreadable' }); expect(entered).toBe(0);
   });
 
   it('the upload answer carries its clip path as staged, even when the file name holds an sk- run', async () => {

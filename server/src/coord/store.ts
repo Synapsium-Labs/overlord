@@ -80,7 +80,7 @@ import type { CaseDue } from './practiceCases.js';
 import {
   advanceCursor, advanceObserved, answerRenewCall, appendNote, beginCardWindow, firstPromptSent, holdFirstPrompt, keepClearingDeadline, cardReadOfStart, checkpointBefore, checkpointedEntryOf, claimRenewCall, clearShadowWalk,
   degradeStaysOf, noteDegradeStay, generationsCursor, handoverBefore, handoverOf, outcomeBefore, insertCardRead, insertSnapshot, insertStart, liveGenerations, liveNotes, mintGeneration, noteById,
-  putCheckpoint, putHandover, renewCallsOf, renewEpisodeBefore, rulingRowsOf, setGenerationDue, recordSoftRenewal, setHoldOff, softRenewalsOf, startById, firstStartSince, startsOf, startsSince, stepGeneration, insertStartLoads, startLoadsOfNewestStart,
+  putCheckpoint, putHandover, releaseRenewCall, renewCallsOf, renewEpisodeBefore, rulingRowsOf, setGenerationDue, recordSoftRenewal, setHoldOff, softRenewalsOf, startById, firstStartSince, startsOf, startsSince, stepGeneration, insertStartLoads, startLoadsOfNewestStart,
   type CardReadInsert, type CardReadRead, type CursorAdvance, type CursorRead, type DueWrite, type SnapshotInsert,
   type GenExpect, type GenerationsRead, type MintInput, type MintResult, type StartInsert, type StartInsertResult, type StartRead, type StartsRead,
   type HandoverRead, type NoteByIdRead, type NoteInsert, type NotesRead, type StartLoadsInsertResult, type NewestStartLoadsRead, type StartLoadsReport,
@@ -168,6 +168,7 @@ import type { DispatchAbandonRead } from './deadDispatch.js';
 import type { DispatchAbandonChoice } from '../../../shared/dispatch-abandon.js';
 import { decideLaneArmImport, laneArmRowViewOf, type LaneArmRead, type LaneArmRecordCount } from './laneArm.js';
 import { liveCheckOf, oweLiveCheckInTx, recordLivePass, settleLiveCheck, type LiveCheck } from '../continuity/owedCheckStore.js';
+import { moveScopeMarkInTx, scopeMarkOf, type ScopeMarkRead } from '../continuity/renewalSwitchStore.js';
 import { CONTINUITY_LANE, FLOWS_ENGINE_LANE, STALL_UNATTENDED_LANE, UNATTENDED_FLOOR_SPAN, type LaneArmChoice, type LaneArmImport, type LaneArmLane } from '../../../shared/lane-arm.js';
 import { isRunCloseGroup, runCloseChoiceOf, type RunCloseChoice, type RunCloseGroup } from '../../../shared/run-close.js';
 
@@ -3016,6 +3017,9 @@ export class CoordStore {
    *     its parent, the `parked` count below is `AND NOT HAS_HEIR_SQL`, so a
    *     revived park moves `mailParked` 1 -> 0 as `mailOutstanding` goes 0 -> 1.
    *     This arm's heir names no parent, and its count stays as written here.
+   *   `mailStoodSince` (#6002) — a read, and NOT reached: its one caller asks for
+   *     the renewal's own handover request, sent as `operator`, and every row this
+   *     method re-queues was sent by a session (the SENDER axis argued below).
    *   `hasOutstandingMail` — its slot cannot be swallowed, but NOT for the
    *     reason this walk first gave. That version said the slot is "keyed by
    *     SENDER" and then argued from `queueSystemMail`'s ADDRESSEE ("no call
@@ -6325,9 +6329,10 @@ export class CoordStore {
   outcomeBefore(identity: string, liveGenerationId: number): ReturnType<typeof outcomeBefore> { return outcomeBefore(this.db, identity, liveGenerationId); }
   claimRenewCall(k: RenewCallKey, at: number): ReturnType<typeof claimRenewCall> { return claimRenewCall(this.db, k, at); }
   answerRenewCall(k: RenewCallKey, answer: string, wait?: RenewCallRow['wait']): ReturnType<typeof answerRenewCall> { return answerRenewCall(this.db, k, answer, wait); }
+  releaseRenewCall(k: RenewCallKey): ReturnType<typeof releaseRenewCall> { return releaseRenewCall(this.db, k); }
   /** #5670: a refused renewal's deadline as its stored calls say, and the owed first prompt with the card's window. */
   keepClearingDeadline(g: GenRow): ReturnType<typeof keepClearingDeadline> { return keepClearingDeadline(this.db, g); }
-  holdFirstPrompt(id: number, e: GenExpect, since: number): { changed: boolean } { return holdFirstPrompt(this.db, id, e, since); }
+  holdFirstPrompt(id: number, e: GenExpect, since: number, typed = false): { changed: boolean } { return holdFirstPrompt(this.db, id, e, since, typed); }
   beginCardWindow(id: number, e: GenExpect, at: number, typing: boolean): { changed: boolean } { return beginCardWindow(this.db, id, e, at, typing); }
   firstPromptSent(id: number, e: GenExpect, at: number): { changed: boolean } { return firstPromptSent(this.db, id, e, at); }
   renewCallsOf(generationId: number, episode: number): RenewCallsRead { return renewCallsOf(this.db, generationId, episode); }
@@ -7519,6 +7524,7 @@ export class CoordStore {
       // same word written again changes nothing; a word that could not be read may have changed.
       if (lane !== CONTINUITY_LANE || (was.kind === 'row' && was.choice === choice)) return;
       probes.noteSwitchChanged(this.db, at);
+      moveScopeMarkInTx(this.db, 'everyone');
       // Switched off over a renewal whose call may have ended the Overlord's old conversation: the live check is owed from here.
       if (choice !== 'live') probes.oweForOpenRenewInTx(this.db, at);
     };
@@ -7532,6 +7538,9 @@ export class CoordStore {
     const v = laneArmRowViewOf(CONTINUITY_LANE, this.laneArmSetting(CONTINUITY_LANE));
     return v.stored === 'unreadable' ? 'unread' : v.live ? 'live' : 'off';
   }
+  /** The scope-change marker (#5670, #6002, `continuity/renewalSwitchStore.ts`): it moves with every change of the switch above, so
+   *  what was planned under one count is known to be out of date under another, off and on again included. */
+  renewalScopeMark(): ScopeMarkRead { return scopeMarkOf(this.db); }
 
   /** THE ONE-TIME IMPORT of a lane's retired marker (R-6), called only by the watcher with a registry listing it measured:
    *  in one transaction, the row is read, `decideLaneArmImport` decides, and the import columns (and, for a never-written
@@ -8505,6 +8514,14 @@ export class CoordStore {
       'SELECT 1 AS x FROM mail WHERE fromId = ? AND runId IS ? AND toId = ? AND subject = ? LIMIT 1',
     ).get(fromId, runId, toId, subject);
     return row !== undefined;
+  }
+
+  /** Did a mail with this (fromId, toId, subject) stand at or after `since` (#6002): is one still out, whatever its age, or was one
+   *  queued, delivered or acked since? Whatever became of it after that does not matter, so a caller that asks before it sends never
+   *  sends a second one for the same wait. A failed read throws and never reads as `false`. */
+  mailStoodSince(fromId: string, toId: string, subject: string, since: number): boolean {
+    return this.db.prepare('SELECT 1 AS x FROM mail m JOIN mail_deliveries d ON d.mailId = m.id WHERE m.fromId = ? AND d.toId = ? AND m.subject = ? '
+      + `AND (d.state IN ${OUTSTANDING_STATES_SQL} OR m.at >= ? OR d.deliveredAt >= ? OR d.ackedAt >= ?) LIMIT 1`).get(fromId, toId, subject, since, since, since) !== undefined;
   }
 
   /** Whether a mail with this (fromId, toId, subject) has a delivery ACKED, over every delivery state of the others (the boot

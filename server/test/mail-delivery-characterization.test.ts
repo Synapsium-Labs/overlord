@@ -18,6 +18,7 @@ import type { FleetIO } from '../src/io.js';
 import { testDeps } from './helpers.js';
 import { mkTmp } from './tmpHelpers.js';
 import { unreadableField } from './ioDoubles.js';
+import { drawnBox } from './drawnBox.js';
 
 const ID = 'demo-coordinator';
 const UUID = 'a'.repeat(36);
@@ -81,7 +82,7 @@ async function sweep(c: Case): Promise<Row> {
     if (args[0] === 'capture-pane') {
       const pane = panes[Math.min(cap, panes.length - 1)] ?? null;
       cap++;
-      return pane === null ? { ran: true, code: 1, stdout: '', stderr: '' } : { ran: true, code: 0, stdout: pane, stderr: '' };
+      return pane === null ? { ran: true, code: 1, stdout: '', stderr: '' } : { ran: true, code: 0, stdout: drawnBox(pane), stderr: '' };
     }
     if (args[0] === 'send-keys') return { ran: true, code: 0, stdout: '', stderr: '' };
     return { ran: true, code: 1, stdout: '', stderr: '' };

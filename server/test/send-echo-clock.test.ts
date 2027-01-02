@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { KeyedQueue } from '../src/inject/queue.js';
 import { sendPrompt, ownPasteChip, ownRenderedBox, ECHO_BUDGET_MS, ECHO_POLL_MS, ECHO_TRIES, SUBMIT_TRIES } from '../src/inject/send.js';
 import { Tmux, type Runner } from '../src/exec.js';
+import { drawnBox } from './drawnBox.js';
 
 // D-6366: how long `sendPrompt` waits for the typed text to echo in the box. The wait was a fixed ECHO_TRIES polls,
 // so a loaded box (slow captures) spent its 12 polls before the echo rendered and the send was refused `verify-failed`
@@ -45,7 +46,7 @@ function rig(o: { captureMs?: number; echoAtPoll?: number; shown?: string; fakeC
       const ansi = args.includes('-e');
       if (ansi && typed && !entered) ansiSinceTyped++;
       const echoed = typed && !entered && o.echoAtPoll !== undefined && ansiSinceTyped >= o.echoAtPoll;
-      return { ran: true, code: 0, stdout: echoed ? `❯ ${o.shown ?? TEXT}\n` : '❯ \n', stderr: '' };
+      return { ran: true, code: 0, stdout: drawnBox(echoed ? `❯ ${o.shown ?? TEXT}\n` : '❯ \n'), stderr: '' };
     }
     return { ran: true, code: 0, stdout: '', stderr: '' };
   };
@@ -190,7 +191,8 @@ describe('a late echo keeps the echo proof (D-6366)', () => {
   it('a late echo on a pane where the two proofs disagree is submitted on the echo proof', async () => {
     // Before the Enter the box is empty until echo poll ECHO_TRIES, then holds the whole message (a box
     // `ownRenderedBox` proves). After it the box holds a PREFIX of the message that still starts with the needle but
-    // no longer holds the tail: the echo proof says "still ours" (retry Enter, then refuse), the tail proof "gone".
+    // no longer holds the tail: the echo proof says "still ours" (refuse; no retry Enter, as
+    // the box is no longer our whole text, #6005), the tail proof "gone".
     let typed = false;
     let entered = false;
     let polls = 0;
@@ -212,7 +214,7 @@ describe('a late echo keeps the echo proof (D-6366)', () => {
     const res = await sendPrompt(d, 'x', MSG);
     expect(polls).toBe(ECHO_TRIES);
     expect(res).toMatchObject({ ok: false, error: 'enter-ignored' });
-    expect(keys.filter((k) => k === 'Enter')).toHaveLength(2);
+    expect(keys.filter((k) => k === 'Enter')).toHaveLength(1);
   });
 });
 
@@ -233,7 +235,7 @@ describe('with every capture failing after 10 s the proof ends within base\'s bo
         return { ran: true, code: 0, stdout: '', stderr: '' };
       }
       if (args[0] === 'capture-pane') {
-        if (!entered) return { ran: true, code: 0, stdout: typed ? '❯ hello from the lane\n' : '❯ \n', stderr: '' };
+        if (!entered) return { ran: true, code: 0, stdout: drawnBox(typed ? '❯ hello from the lane\n' : '❯ \n'), stderr: '' };
         capturesAfterEnter++;
         t += HUNG_MS;
         return { ran: true, code: 1, stdout: '', stderr: 'timed out' };
@@ -243,8 +245,9 @@ describe('with every capture failing after 10 s the proof ends within base\'s bo
     const d = { tmux: new Tmux(run), queue: new KeyedQueue(), sleep: async (ms: number) => { t += ms; }, now: () => t };
     const res = await sendPrompt(d, 'x', 'hello from the lane');
     expect(res).toMatchObject({ ok: false, error: 'enter-ignored' });
-    // Base: one capture per watch (a failed one ends it) and the final read's two: four after the first Enter.
-    expect(capturesAfterEnter).toBe(4);
+    // One capture for the watch (a failed one ends it) and the final read's two. No second Enter goes to a box nobody read (#6005),
+    // so there is no second watch.
+    expect(capturesAfterEnter).toBe(3);
     expect(t - firstEnterAt).toBeLessThanOrEqual(65_000);
   });
 });
@@ -254,9 +257,10 @@ describe('with every capture failing after 10 s the proof ends within base\'s bo
 // the watch's polls for 3 consecutive failures at 200 ms per capture, or 2 at 400 ms.
 describe('a link blip does not cut the post-Enter watch (D-6366)', () => {
   /** Captures after the first Enter fail at the k values in `failAt` and show no box at those in `absentAt` (k from 1);
-   *  the box keeps our text, so every Enter is ignored. Answers the captures taken between the first Enter and the
-   *  retry Enter: the first watch's polls. */
-  async function firstWatchPolls(failAt: ReadonlySet<number>, captureMs = 200, absentAt: ReadonlySet<number> = new Set()): Promise<number> {
+   *  the box keeps our text, so every Enter is ignored. Each case says how many Enters it expects: two, or one where the
+   *  watch ends blind, which gets no retry Enter (#6005). Answers the first watch's polls: the captures taken between the two
+   *  Enters, or with one Enter every capture after it less the final read's two. */
+  async function firstWatchPolls(expected: 1 | 2, failAt: ReadonlySet<number>, captureMs = 200, absentAt: ReadonlySet<number> = new Set()): Promise<number> {
     let t = 0;
     let typed = false;
     let enters = 0;
@@ -275,41 +279,42 @@ describe('a link blip does not cut the post-Enter watch (D-6366)', () => {
           if (failAt.has(k)) return { ran: true, code: 1, stdout: '', stderr: 'blip' };
           if (absentAt.has(k)) return { ran: true, code: 0, stdout: '⏺ a transcript row\n', stderr: '' };
         }
-        return { ran: true, code: 0, stdout: typed ? '❯ hello from the lane\n' : '❯ \n', stderr: '' };
+        return { ran: true, code: 0, stdout: drawnBox(typed ? '❯ hello from the lane\n' : '❯ \n'), stderr: '' };
       }
       return { ran: true, code: 0, stdout: '', stderr: '' };
     };
     const d = { tmux: new Tmux(run), queue: new KeyedQueue(), sleep: async (ms: number) => { t += ms; }, now: () => t };
     const res = await sendPrompt(d, 'x', 'hello from the lane');
     expect(res).toMatchObject({ ok: false, error: 'enter-ignored' });
-    return atRetry;
+    expect(enters).toBe(expected);
+    return expected === 1 ? k - 2 : atRetry;
   }
   const run = (from: number, n: number): Set<number> => new Set(Array.from({ length: n }, (_, i) => from + i));
 
   it('a link blip at 200 ms per capture still gets the watch\'s remaining polls', async () => {
-    expect(await firstWatchPolls(new Set([4]))).toBe(SUBMIT_TRIES);
+    expect(await firstWatchPolls(2, new Set([4]))).toBe(SUBMIT_TRIES);
   });
 
   it('two blips apart each get their own deadline: the first one\'s run ended at the capture between', async () => {
-    expect(await firstWatchPolls(new Set([2, 7]))).toBe(SUBMIT_TRIES);
+    expect(await firstWatchPolls(2, new Set([2, 7]))).toBe(SUBMIT_TRIES);
   });
 
   it('at 200 ms per capture a blind run of 3 consecutive failed captures keeps all the watch\'s polls', async () => {
-    expect(await firstWatchPolls(run(2, 3))).toBe(SUBMIT_TRIES);
+    expect(await firstWatchPolls(2, run(2, 3))).toBe(SUBMIT_TRIES);
   });
 
   it('at 200 ms per capture a blind run of 4 consecutive failed captures ends the watch at the fourth', async () => {
-    expect(await firstWatchPolls(run(2, 4))).toBe(5);
+    expect(await firstWatchPolls(1, run(2, 4))).toBe(5);
   });
 
   it('at 400 ms per capture a blind run of 2 keeps all the watch\'s polls and a run of 3 ends it at the third', async () => {
-    expect(await firstWatchPolls(run(2, 2), 400)).toBe(SUBMIT_TRIES);
-    expect(await firstWatchPolls(run(2, 3), 400)).toBe(4);
+    expect(await firstWatchPolls(2, run(2, 2), 400)).toBe(SUBMIT_TRIES);
+    expect(await firstWatchPolls(1, run(2, 3), 400)).toBe(4);
   });
 
   // An absent box ends the run on purpose: tmux answered at once, so it is not hung, and a capture that returns is the
-  // reason the deadline exists in the first place.
+  // reason the deadline exists in the first place. All the polls are taken, and the last of them fails, so one Enter.
   it('a capture with no box between two failed runs restarts the deadline', async () => {
-    expect(await firstWatchPolls(new Set([2, 3, 4, 6, 7, 8]), 200, new Set([5]))).toBe(SUBMIT_TRIES);
+    expect(await firstWatchPolls(1, new Set([2, 3, 4, 6, 7, 8]), 200, new Set([5]))).toBe(SUBMIT_TRIES);
   });
 });

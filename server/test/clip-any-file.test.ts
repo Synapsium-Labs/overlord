@@ -25,6 +25,7 @@ import {
 import { mkTmp } from './tmpHelpers.js';
 import { seedRoster } from './helpers.js';
 import { fakeTime } from './fakeTime.js';
+import { boxPane } from './inputBoxPane.js';
 
 const ID = 'lane-a-project-a';
 
@@ -40,10 +41,11 @@ async function makeApp(): Promise<{ app: FastifyInstance; home: string; clipsDir
   for (const [k, v] of Object.entries(fields)) writeFileSync(path.join(reg, `${ID}.${k}`), v);
   let typed = '';
   const run: Runner = async (_cmd, args) => {
-    if (args[0] === 'capture-pane') return { ran: true, code: 0, stdout: `❯ ${typed}\n`, stderr: '' };
+    if (args[0] === 'capture-pane') return { ran: true, code: 0, stdout: boxPane(typed.split('\n')), stderr: '' };
     if (args[0] === 'send-keys') {
       const lit = args.indexOf('--');
       if (args.includes('-l') && lit >= 0) typed += args.slice(lit + 1).join(' ');
+      else if (args.at(-1) === 'M-Enter') typed += '\n';
       else if (args.at(-1) === 'Enter') typed = '';
     }
     return { ran: true, code: 0, stdout: '', stderr: '' };

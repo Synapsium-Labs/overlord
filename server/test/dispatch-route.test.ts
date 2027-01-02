@@ -21,6 +21,7 @@ import { configDirFor } from '../src/config.js';
 import { testDeps } from './helpers.js';
 import { mkTmp } from './tmpHelpers.js';
 import { ROUTE_LANE_ONLY_FIELDS } from '../../shared/api.js';
+import { drawnBox } from './drawnBox.js';
 
 const PROJECT = 'demo';
 const LANE_ONLY_VALUE: Record<string, string> = { profile: 'coordinator', automem: 'off', compactwindow: '350000', precompact: 'refuse', poolset: 'pool-a', acctorder: 'claude-a', profiledigest: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', mailhold: '1795000000:coordinator.1', advisor: 'fable', kit: 'v1:shadow:reviewer:' + 'a'.repeat(64) + ':ccrc=builtin' };
@@ -69,7 +70,7 @@ function makeRunner(home: string, cfg: RunnerCfg = {}): { run: Runner; calls: st
     if (verb === 'capture-pane') {
       const p = panes[Math.min(capIdx, panes.length - 1)]!;
       capIdx++;
-      return { ran: true, code: 0, stdout: p, stderr: '' };
+      return { ran: true, code: 0, stdout: drawnBox(p), stderr: '' };
     }
     return { ran: true, code: 0, stdout: '', stderr: '' };   // ensure, ws-hold, route, send-keys, has-session…
   };

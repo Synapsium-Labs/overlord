@@ -53,6 +53,14 @@ const ROLLED: CcdResult = { ok: true, ran: true, exitCode: 0, stdout: `rolled ${
 /** Let every queued continuation run: the routes, the mutex and the queue are promise chains, and no timer is involved. */
 const settle = async (): Promise<void> => { for (let i = 0; i < 200; i++) await new Promise((r) => setImmediate(r)); };
 
+/** The registry as the call's own turn reads it (#5670): this session's row, naming the conversation running now. In memory, so a
+ *  read takes no longer than `settle` waits. */
+const registryIo = (uuid: () => string): object => {
+  const row = (): Record<string, string> => ({ [`${COORD}.uuid`]: uuid(), [`${COORD}.wrapper`]: 'lane-a', [`${COORD}.workdir`]: '/w' });
+  return { readdir: async () => Object.keys(row()),
+    readFileMeasured: async (p: string) => { const content = row()[path.basename(p)]; return content === undefined ? { ok: false, reason: 'absent' } : { ok: true, content }; } };
+};
+
 interface World {
   readonly s: CoordStore; readonly t: FakeTime; readonly app: FastifyInstance; readonly handle: CoordRoutesHandle;
   /** The serialiser as the wiring is handed it, counting its holders. */
@@ -155,7 +163,7 @@ function world(held = true, designated = false): World {
     return new Promise<CcdResult>((r) => { answerCall = r; });
   };
   const wiringDeps = {
-    io: {}, cfg: { registryDir: path.join(home, '.cc-sessions') }, tmux: {}, queue, runCcd,
+    io: registryIo(() => registry[0]!.uuid!), cfg: { registryDir: path.join(home, '.cc-sessions') }, tmux: {}, queue, runCcd,
     fleetState: { ccdVerbs: ['hibernate', 'hibernate-fresh'] }, time: t.ports,
   } as unknown as Parameters<typeof renewalActsOf>[0];
   const w: World = {

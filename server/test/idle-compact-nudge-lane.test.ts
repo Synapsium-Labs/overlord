@@ -22,6 +22,7 @@ import { IDLE_COMPACT_NUDGE_PROMPT, TASKS_STALE_MS, type FleetSession } from '..
 import { testDeps, withFakeClock } from './helpers.js';
 import { mkTmp } from './tmpHelpers.js';
 import { IDLE_TAIL, ROW, T_NOTICE, T_STOP, jsonl } from './idleNudgeFixtures.js';
+import { drawnBox } from './drawnBox.js';
 
 const ID = 'demo-quiet-mesa';
 const UUID = 'a'.repeat(36);
@@ -47,7 +48,7 @@ const harness = (fixed?: string): Harness => {
     calls.push([...args]);
     if (args[0] === 'has-session') return { ran: true, code: 0, stdout: '', stderr: '' };
     if (args[0] === 'list-panes') return { ran: true, code: 0, stdout: `${PID}\n`, stderr: '' };
-    if (args[0] === 'capture-pane') return { ran: true, code: 0, stdout: fixed ?? `❯ ${box}\n`, stderr: '' };
+    if (args[0] === 'capture-pane') return { ran: true, code: 0, stdout: drawnBox(fixed ?? `❯ ${box}\n`), stderr: '' };
     if (args[0] === 'send-keys') {
       box = args[3] === '-l' ? box + args[5]! : '';
       return { ran: true, code: 0, stdout: '', stderr: '' };

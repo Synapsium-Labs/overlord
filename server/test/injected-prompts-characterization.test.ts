@@ -16,6 +16,7 @@ import { IDLE_COMPACT_NUDGE_PROMPT, RESUME_PROMPT_PREFIX } from '../../shared/ap
 import { parsedFile } from './scan/symbols.js';
 import { walkSrc } from './rings/walkSrc.js';
 import { ccdSource } from './ccdWsHelpers.js';
+import { drawnBox } from './drawnBox.js';
 
 const ID = 'lane-a-project-a';
 
@@ -60,7 +61,7 @@ describe('the server types these texts, byte for byte', () => {
     let cap = 0;
     const run: Runner = async (_cmd, args) => {
       calls.push(args);
-      if (args[0] === 'capture-pane') return { ran: true, code: 0, stdout: panes[Math.min(cap++, panes.length - 1)]!, stderr: '' };
+      if (args[0] === 'capture-pane') return { ran: true, code: 0, stdout: drawnBox(panes[Math.min(cap++, panes.length - 1)]!), stderr: '' };
       return { ran: true, code: 0, stdout: '', stderr: '' };
     };
     await clearSender({ tmux: new Tmux(run), queue: new KeyedQueue(), sleep: async () => {} })(ID);

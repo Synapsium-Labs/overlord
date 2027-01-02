@@ -1250,13 +1250,13 @@ const ANSWER_SET: MutantSet<FeedModule> = {
 const HOLDS_MAIL_SET: MutantSet<FeedModule> = {
   modulePath: FEED_TS,
   mutants: [
-    { id: 'H1 the handover ask held', old: '  if (HANDOVER_STATES.has(state) && origin.subject === RENEWAL_HANDOVER_SUBJECT) return false;\n', new: '' },
+    { id: 'H1 the handover ask held', old: '!isHandoverAsk(state, origin) && ', new: '' },
     { id: 'H2 any sender\'s notice passes', old: "  if (origin === null || origin.fromId !== 'operator') return true;", new: '  if (origin === null) return true;' },
     { id: 'H3 an unread origin passes', old: "  if (origin === null || origin.fromId !== 'operator') return true;", new: "  if (origin === null) return false;\n  if (origin.fromId !== 'operator') return true;" },
-    { id: 'H5 the handover ask passes in every renewing state', old: '  if (HANDOVER_STATES.has(state) && origin.subject', new: '  if (origin.subject' },
+    { id: 'H5 the handover ask passes in every renewing state', old: 'HANDOVER_STATES.has(state) && origin !== null', new: 'origin !== null' },
     { id: 'H4 probing released early', old: "'clearing', 'carded', 'probing']);", new: "'clearing', 'carded']);" },
     // Wave 350, the start probe race: the probe notice passes in `probing` only.
-    { id: 'H6 the probe notice held in probing', old: "  return !(state === 'probing' && origin.subject === SPOT_PROBE_SUBJECT);", new: '  return true;' },
+    { id: 'H6 the probe notice held in probing', old: " && !(state === 'probing' && origin.subject === SPOT_PROBE_SUBJECT);", new: ';' },
     { id: 'H7 the probe notice passes in every renewing state', old: "!(state === 'probing' && origin.subject", new: '!(origin.subject' },
   ],
   suite: allFeed,

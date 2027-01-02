@@ -71,6 +71,7 @@ describe('the migration (the plan\'s F15)', () => {
     const file = path.join(mkTmp('ccrc-limit-samples-up-'), '.ccrc', 'coord.db');
     const first = openCoordDb(file);
     first.exec("CREATE TABLE kept_fixture (x TEXT); INSERT INTO kept_fixture VALUES ('kept')");
+    first.exec('ALTER TABLE continuity_generations DROP COLUMN begunUnder;'); // 198, what a renewal began under (#6002)
     first.exec('ALTER TABLE continuity_renew_calls DROP COLUMN waitCause; ALTER TABLE continuity_renew_calls DROP COLUMN waitAt; ALTER TABLE continuity_generations DROP COLUMN promptWaitsSince; ALTER TABLE continuity_generations DROP COLUMN promptWrite;'); // 197, a refused renewal's stored wait (#5670)
     first.exec('ALTER TABLE continuity_generations DROP COLUMN provenBy; ALTER TABLE continuity_generations DROP COLUMN notVerifiedBy; ALTER TABLE continuity_generations DROP COLUMN failedAt; ALTER TABLE overlord_live_check DROP COLUMN begunBy;'); // 196, who proved a generation (#5670)
     first.exec('ALTER TABLE continuity_card_reads DROP COLUMN shown; ALTER TABLE continuity_generations DROP COLUMN notVerified; ALTER TABLE continuity_probes DROP COLUMN askedLive; ALTER TABLE continuity_probes DROP COLUMN switchChanged; ALTER TABLE continuity_probes DROP COLUMN beforeDebt; DROP TABLE overlord_live_check;'); // 195, fair renewal checks (#5670)
@@ -181,7 +182,7 @@ describe('the migration (the plan\'s F15)', () => {
       ALTER TABLE programs DROP COLUMN filedInto; ALTER TABLE programs DROP COLUMN placeholder; ALTER TABLE programs DROP COLUMN coordinatorSince;
       ALTER TABLE programs DROP COLUMN coordinatorUuid; ALTER TABLE programs DROP COLUMN coordinator;`);
     const slot = MIGRATIONS.findIndex((m) => m.includes('CREATE TABLE limit_samples'));
-    expect(slot).toBe(COORD_SCHEMA_VERSION - 72);
+    expect(slot).toBe(COORD_SCHEMA_VERSION - 73);
     first.exec(`PRAGMA user_version = ${slot}`);
     first.close();
     const db = openCoordDb(file);

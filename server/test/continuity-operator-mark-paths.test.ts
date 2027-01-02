@@ -36,6 +36,7 @@ import { OVERLORD_OPERATOR_MARK } from '../../shared/operatorMessages.js';
 import { seedRoster } from './helpers.js';
 import { fakeTime, FAKE_T0, type FakeTime } from './fakeTime.js';
 import { mkTmp, removeTmpFixtures } from './tmpHelpers.js';
+import { drawnBox } from './drawnBox.js';
 
 const ID = 'lane-a-project-a';
 const U1 = '11111111-1111-4111-8111-111111111111';
@@ -109,7 +110,7 @@ async function rig(o: RigOpts = {}): Promise<{ app: FastifyInstance; coord: Coor
     if (args[0] === 'send-keys' && args.includes('Enter')) entered = true;
     if (args[0] === 'capture-pane') {
       const screen = o.screens === undefined ? (entered ? 'scrollback\n❯ \n' : 'scrollback\n❯ hello\n') : o.screens[Math.min(shown++, o.screens.length - 1)]!;
-      return { ran: true, code: 0, stdout: screen, stderr: '' };
+      return { ran: true, code: 0, stdout: drawnBox(screen), stderr: '' };
     }
     if (args[0] === 'list-panes') return { ran: true, code: 0, stdout: '4242\n', stderr: '' };
     return { ran: true, code: 0, stdout: '', stderr: '' };

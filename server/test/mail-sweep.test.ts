@@ -35,6 +35,7 @@ import { queueProgramKickoff } from '../src/coord/kickoff.js';
 import { buildServer } from '../src/server.js';
 import type { DesignationRead } from '../../shared/overlord-designation.js';
 import { boxPane, EMPTY_BOX } from './inputBoxPane.js';
+import { drawnBox } from './drawnBox.js';
 
 // Stall watch settings (design 2026-10-05 §9, M20): a resolver that really throws, switched on by one row at a time.
 // Every other row runs the real `resolveStallWatch`; the mock passes straight through while `fault.resolve` is null.
@@ -276,7 +277,7 @@ const harness = (opts: { hasSession?: boolean; substrate?: string; panes?: (stri
     if (args[0] === 'capture-pane') {
       const pane = panes[Math.min(capIdx, panes.length - 1)] ?? null;
       capIdx++;
-      return pane === null ? { ran: true, code: 1, stdout: '', stderr: '' } : { ran: true, code: 0, stdout: pane, stderr: '' };
+      return pane === null ? { ran: true, code: 1, stdout: '', stderr: '' } : { ran: true, code: 0, stdout: drawnBox(pane), stderr: '' };
     }
     if (args[0] === 'send-keys') return { ran: true, code: 0, stdout: '', stderr: '' };
     return { ran: true, code: 1, stdout: '', stderr: '' };
@@ -759,7 +760,7 @@ describe('sweepMail: the send', () => {
       if (args[0] === 'capture-pane') {
         const pane = panes[Math.min(capIdx, panes.length - 1)] ?? null;
         capIdx++;
-        return pane === null ? { ran: true, code: 1, stdout: '', stderr: '' } : { ran: true, code: 0, stdout: pane, stderr: '' };
+        return pane === null ? { ran: true, code: 1, stdout: '', stderr: '' } : { ran: true, code: 0, stdout: drawnBox(pane), stderr: '' };
       }
       if (args[0] === 'send-keys') return { ran: true, code: 0, stdout: '', stderr: '' };
       return { ran: true, code: 1, stdout: '', stderr: '' };
@@ -815,11 +816,11 @@ describe('sweepMail: the send', () => {
     expect(deliveryRow(coord, id).lastError).toBe('stash-failed');
   });
 
-  it('wave 185: a nudge on a bare marker row with no closing rule is never resumed: no Enter, stashed', async () => {
+  it('wave 185: a nudge on a bare marker row with no closing rule is never resumed: no key at all', async () => {
     // THE HAZARD'S SHAPE at the lane. The newest glyph row is our nudge but not the box's (a past user turn above a box
     // whose own marker is out of view): under it a reply, no closing rule. The resume used to press Enter here, which
-    // submits whatever the real box holds. Now the lane takes its stash arm (this scripted pane never empties, so
-    // `stash-failed`), and no Enter is sent.
+    // submits whatever the real box holds. A box without its closing rule is unreadable (#6005), so the lane
+    // presses nothing, Ctrl-S included, and the nudge waits for a later try.
     const h = harness({ panes: [`❯ ${NUDGE}\n\n⏺ ok\n`] });
     const coord = store(h.home);
     const { w } = await primedWatcher(h, coord);
@@ -829,9 +830,11 @@ describe('sweepMail: the send', () => {
     const { id } = queueTestDelivery(coord, ID, ENVELOPE);
 
     await w.sweepMail();
-    expect(keyPresses(h.calls)).toEqual(['C-s']);
+    expect(keyPresses(h.calls)).toEqual([]);
     expect(literalSends(h.calls)).toEqual([]);
-    expect(deliveryRow(coord, id).lastError).toBe('stash-failed');
+    expect(deliveryRow(coord, id).lastError).toBe('box-unreadable');
+    const row = deliveryRow(coord, id); expect(row.state).toBe('queued'); expect(row.nextAttemptAt).toBeGreaterThan(Date.now());
+    expect(coord.dueDeliveries(row.nextAttemptAt, MAIL_REPLAY_MS).map((d) => d.id)).toContain(id);
   });
 
   it('F3 / bug #21: resumes its OWN unsubmitted nudge rather than self-blocking with draft-present', async () => {
@@ -845,7 +848,7 @@ describe('sweepMail: the send', () => {
     // `resumeIfOwn` recognizes the marker row as our own text and finishes
     // the submit: no C-u, no retyping (`literalSends` stays empty — it is
     // never composed again), exactly one `Enter`.
-    const h = harness({ panes: [echoedBox(NUDGE), emptyBox] });
+    const h = harness({ panes: [echoedBox(NUDGE), echoedBox(NUDGE), emptyBox] });
     const coord = store(h.home);
     const { w } = await primedWatcher(h, coord);
     seedRegistry(h.home, ID);
@@ -897,7 +900,7 @@ describe('sweepMail: the send', () => {
   // still pinned directly, for a generic multi-line caller, in
   // `send.test.ts`'s own "resumeIfOwn discriminates PER DELIVERY" suite.
   it('a stale OWN nudge is resumed regardless of WHICH queued delivery this sweep actually attempts — nothing left to mis-attribute', async () => {
-    const h = harness({ panes: [echoedBox(NUDGE), emptyBox] });
+    const h = harness({ panes: [echoedBox(NUDGE), echoedBox(NUDGE), emptyBox] });
     const coord = store(h.home);
     const { w } = await primedWatcher(h, coord);
     seedRegistry(h.home, ID);

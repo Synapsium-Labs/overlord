@@ -301,8 +301,8 @@ export function renewAnswerEvent(r: RenewResult): GenEvent {
 }
 
 /** Can a renewal's calls have ended the old conversation, for all they say (#5670)? Yes for a call with no answer, for an answer
- *  `renewAnswerEvent` does not put before the receipt's first half (a word this build does not know among them), and for calls
- *  that could not be read. No call claimed ended nothing. Asked wherever a live walk leaves `clearing` with no answer fed. */
+ *  `renewAnswerEvent` does not put before the receipt's first half (a word this build does not know among them, and `start-recorded`,
+ *  the word of a call that was not made because a new conversation's start is there already), and for calls that could not be read. No call claimed ended nothing. Asked wherever a live walk leaves `clearing` with no answer fed. */
 export function callsMayHaveEnded(calls: { readonly ok: true; readonly calls: readonly { readonly answer: string | null }[] } | { readonly ok: false }): boolean {
   return !calls.ok || calls.calls.some(({ answer }) => {
     const e = answer === null ? null : renewAnswerEvent({ kind: answer } as RenewResult);
@@ -371,6 +371,16 @@ export function firstPromptWaits(answer: DeliverResult, typed: boolean, gone: bo
 export function firstPromptAsksGone(answer: DeliverResult, typed: boolean): boolean {
   return !typed && answer.kind === 'refused' && answer.reason === 'not-alive';
 }
+
+/** Was the first prompt typed and left in the box, and does it still wait for its Enter (#6002)? Its write is stored as begun while its
+ *  wait stands, which only `holdFirstPrompt` stores together. */
+export const promptLeftInBox = (g: { readonly promptWaitsSince: number | null; readonly promptWrite: string | null }): boolean =>
+  g.promptWaitsSince !== null && g.promptWrite === 'begun';
+
+/** What a look at such a box answers when it says nothing of the text in it: no key was pressed, so a later look may still press Enter.
+ *  Every other refusal is the end of it: the box holds something else, holds nothing, or took two Enters and did not let go. */
+const BOX_NOT_JUDGED: ReadonlySet<string> = new Set(['not-alive', 'dialog-open', 'box-unreadable', 'turn-running', 'auto-continue-armed']);
+export const leftPromptWaits = (answer: DeliverResult, gone: boolean): boolean => answer.kind === 'refused' && BOX_NOT_JUDGED.has(answer.reason) && !gone;
 
 /** The log's words for why the first prompt waits (#5670): listed words only, never an error's own text. */
 export function firstPromptWaitWords(answer: DeliverResult): string {
@@ -1096,7 +1106,7 @@ export const RENEWAL_MAIL_OF_ROLE: Readonly<Record<FleetRole, { readonly handove
 export const RENEWING_STATES: ReadonlySet<GenerationState> = new Set<GenerationState>(['draining', 'checkpointed', 'clearing', 'carded', 'probing']);
 
 /** The states the handover ask is let through in: the ones that ask for the note and wait for it (review 2149 F10), so an
- *  undelivered ask never reaches the fresh conversation. */
+ *  undelivered ask is held from the fresh conversation while the session is in a later renewing state; not once the renewal ended. */
 const HANDOVER_STATES: ReadonlySet<GenerationState> = new Set<GenerationState>(['draining', 'checkpointed']);
 
 /** Does the renewal hold this delivery? Only while the recipient's generation's `state` column (never `shadowState`: shadow
@@ -1108,9 +1118,11 @@ const HANDOVER_STATES: ReadonlySet<GenerationState> = new Set<GenerationState>([
 export function renewalHoldsMail(state: GenerationState | undefined, origin: { readonly fromId: string; readonly subject: string } | null): boolean {
   if (state === undefined || !RENEWING_STATES.has(state)) return false;
   if (origin === null || origin.fromId !== 'operator') return true;
-  if (HANDOVER_STATES.has(state) && origin.subject === RENEWAL_HANDOVER_SUBJECT) return false;
-  return !(state === 'probing' && origin.subject === SPOT_PROBE_SUBJECT);
+  return !isHandoverAsk(state, origin) && !(state === 'probing' && origin.subject === SPOT_PROBE_SUBJECT);
 }
+/** Is this delivery the renewal's own handover ask, in a state that asks for the note? */
+export const isHandoverAsk = (state: GenerationState | undefined, origin: { readonly fromId: string; readonly subject: string } | null): boolean =>
+  state !== undefined && HANDOVER_STATES.has(state) && origin !== null && origin.fromId === 'operator' && origin.subject === RENEWAL_HANDOVER_SUBJECT;
 
 /** A handover note belongs to the walk it was written in (slug handover-belongs-to-its-renewal): the notes door keeps one note
  *  per generation, and a note written in a later walk replaces an earlier walk's (wave 357, fix F), but a later walk that writes

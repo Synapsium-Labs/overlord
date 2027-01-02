@@ -325,7 +325,7 @@ const TABLES = ['run_events', 'mail_deliveries', 'feed_events', 'lifecycle_event
   'overlord_requests', 'overlord_request_messages', 'overlord_request_moves', 'overlord_acts', 'label_cards', 'decision_labels',
   'overlord_act_journal_head', 'overlord_act_heads', 'flows', 'flow_versions', 'flow_settings', 'flow_outcomes', 'flow_pin_moves', 'flow_hidden_templates', 'work_state_entries',
   'run_tip_seen', 'coord_plan_acts', 'coord_unattended_episodes', 'coord_unattended_programmes', 'coord_unattended_step_words',
-  'coord_start_scopes', 'continuity_degrade_stays', 'coord_unattended_resumption', 'overlord_live_check'] as const;
+  'coord_start_scopes', 'continuity_degrade_stays', 'coord_unattended_resumption', 'overlord_live_check', 'renewal_scope_changes'] as const;
 
 /** Each table's writers, `file#Class.method`, sorted and unique, read off the one scan (`sqlStatements.ts#sqlWrites`). `tables`
  *  is the table list to read: coord.db's by default, and the private store's for its own describe (Overlord W1 private store A). */
@@ -400,8 +400,12 @@ describe(TABLES_PIN, () => {
         'server/src/continuity/owedCheckStore.ts#oweLiveCheckInTx'],
       continuity_reads: ['server/src/continuity/continuityStore.ts#stampContinuityRead'],
       // The renewal act (Overlord W1a): the generations lane's checkpoint, and its one claim-then-answer record of a renew call.
+      // #5670 adds `releaseRenewCall`, so this list grew once, on purpose: it takes back an unanswered claim whose call was held before it
+      // was made. An answer would use the try up, and a claim left open reads as a lost answer. Claiming only after the call is judged
+      // would need no such writer, but the claim must stand while the call waits for its turn: a switch-off in that wait goes by it, and
+      // leaves the Overlord's check owed (`continuity-owed-check.test.ts`). From here on the list may only shrink again.
       continuity_checkpoints: ['server/src/continuity/continuityStore.ts#putCheckpoint'],
-      continuity_renew_calls: ['answerRenewCall', 'claimRenewCall'].map((f) => `server/src/continuity/continuityStore.ts#${f}`),
+      continuity_renew_calls: ['answerRenewCall', 'claimRenewCall', 'releaseRenewCall'].map((f) => `server/src/continuity/continuityStore.ts#${f}`),
       continuity_soft_renewals: ['server/src/continuity/continuityStore.ts#recordSoftRenewal'],
       continuity_start_loads: ['server/src/continuity/continuityStore.ts#insertStartLoads'],
       // The push outbox (Overlord W1): one writer per move of `OUTBOX_TRANSITIONS`, and the purge of terminal unbound rows.
@@ -445,6 +449,8 @@ describe(TABLES_PIN, () => {
       overlord_ladder: ['applyRestoreInTx', 'journalPendingInTx', 'setRungInTx'].map((f) => `server/src/coord/overlordLadderStore.ts#${f}`),
       // The live check the Overlord owes (#5670): the migration's one row, then one write, which its two writers share.
       overlord_live_check: ['server/src/continuity/owedCheckStore.ts#writeLiveCheckInTx', 'server/src/coord/schema.ts#(module)'],
+      // The renewal switch's scope-change marker (#5670): the migration's one row, then the one move, in the switch's transaction.
+      renewal_scope_changes: ['server/src/continuity/renewalSwitchStore.ts#moveScopeMarkInTx', 'server/src/coord/schema.ts#(module)'],
       overlord_latches: ['applyRestoreInTx', 'clearLatchInTx', 'journalPendingInTx', 'raiseLatchInTx']
         .map((f) => `server/src/coord/overlordLadderStore.ts#${f}`),
       // The response record (Overlord W1 responses A): the sender's insert and verdict, which is also the deleter by the

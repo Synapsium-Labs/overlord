@@ -12,15 +12,16 @@ import type { SendResult } from '../inject/send.js';
 import type { UsageRead } from '../usage.js';
 import type { StartsRead } from './continuityStore.js';
 import type { Reading } from './renewalDue.js';
+import { ALL_STARTS, receiptOf } from './renewalPreCall.js';
 import { refusalOf } from './renewalRefusal.js';
-import type { BeforeTyping, DeliverResult, ReceiptRead, RenewalPrompt, RenewResult, SessionHost } from './sessionHost.js';
+import type { BeforeTyping, DeliverMore, DeliverResult, ReceiptRead, RenewalPrompt, RenewResult, SessionHost, StillMeant } from './sessionHost.js';
 
 /** What the adapter reaches, each narrow so a test hands fakes. The server binds `send` to `sendPrompt`, `usage` to
  *  `readUsageMeasured` and `startsOf` to the store's member of that name. */
 export interface CcdSessionHostDeps {
   readonly runCcd: RunCcd;
   readonly fleetState: Pick<FleetState, 'ccdVerbs'> | undefined;
-  readonly send: (sessionId: string, prompt: RenewalPrompt, beforeTyping?: BeforeTyping) => Promise<SendResult>;
+  readonly send: (sessionId: string, prompt: RenewalPrompt, beforeTyping?: BeforeTyping, stillMeant?: StillMeant, more?: DeliverMore) => Promise<SendResult>;
   readonly usage: (sessionId: string) => Promise<UsageRead>;
   readonly startsOf: (sessionId: string, limit: number) => StartsRead;
   readonly log?: (line: string) => void;
@@ -30,9 +31,6 @@ export interface CcdSessionHostDeps {
    *  test (`continuity-ccd-session-host.test.ts`) and the consolidation census's pin of the call line. */
   readonly around?: <T>(sessionId: string, fn: () => Promise<T>) => Promise<T>;
 }
-
-/** How many of a session's newest starts `receipt` looks through. */
-const RECEIPT_STARTS_LIMIT = 200;
 
 const firstLine = (s: string): string => s.split('\n').find((l) => l.trim() !== '')?.trim() ?? '';
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
@@ -70,11 +68,11 @@ export function ccdSessionHost(deps: CcdSessionHostDeps): SessionHost {
     }
   }
 
-  async function deliver(sessionId: string, prompt: RenewalPrompt, beforeTyping?: BeforeTyping): Promise<DeliverResult> {
+  async function deliver(sessionId: string, prompt: RenewalPrompt, beforeTyping?: BeforeTyping, stillMeant?: StillMeant, more?: DeliverMore): Promise<DeliverResult> {
     let r: SendResult;
-    try { r = await deps.send(sessionId, prompt, beforeTyping); }
+    try { r = await deps.send(sessionId, prompt, beforeTyping, stillMeant, more); }
     catch (e) { return { kind: 'unreachable', detail: messageOf(e) }; }
-    return r.ok ? { kind: 'sent' } : { kind: 'refused', reason: r.error, ...(r.typeStop === undefined ? {} : { typeStop: r.typeStop }) };
+    return r.ok ? { kind: 'sent' } : { kind: 'refused', reason: r.error, ...(r.typeStop === undefined ? {} : { typeStop: r.typeStop }), ...(r.takenBack === undefined ? {} : { takenBack: r.takenBack }) };
   }
 
   async function contextUsage(sessionId: string): Promise<Reading<{ readonly tokens: number; readonly window: number }>> {
@@ -90,16 +88,8 @@ export function ccdSessionHost(deps: CcdSessionHostDeps): SessionHost {
   }
 
   async function receipt(sessionId: string, sinceStartId: number): Promise<ReceiptRead> {
-    let r: StartsRead;
-    try { r = deps.startsOf(sessionId, RECEIPT_STARTS_LIMIT); }
+    try { return receiptOf(deps.startsOf(sessionId, ALL_STARTS), sinceStartId); }
     catch (e) { return { kind: 'unreadable', detail: messageOf(e) }; }
-    if (!r.ok) return { kind: 'unreadable', detail: r.detail };
-    // The rows come newest first by `reportedAt`. Only a fresh conversation's own start counts (review 2149 F2): a compaction,
-    // a `/clear` and a resume are not the renewal's, and a resume of the conversation the renewal ended (exit 7's put-back, a
-    // concurrent wake) above all; a `startup` under that same uuid is not fresh either.
-    const ended = r.rows.find((s) => s.id === sinceStartId)?.uuid ?? null;
-    const hit = r.rows.find((s) => s.id > sinceStartId && s.source === 'startup' && s.uuid !== ended);
-    return hit === undefined ? { kind: 'none' } : { kind: 'started', startId: hit.id, uuid: hit.uuid };
   }
 
   return { renew, deliver, contextUsage, receipt };

@@ -114,12 +114,13 @@ describe('sendPrompt submits a paste chip it can prove is its own (D-5087)', () 
 
   it('an Enter the box swallows twice is enter-ignored, and the chip is still offered as the rescue', async () => {
     const { tmux, calls } = phaseTmux({ start: EMPTY, typed: CHIP, entered: [CHIP] });
-    const res = await sendPrompt(deps(tmux), 'lane-a', recorded(1000, 'c1000'));
+    const sender = deps(tmux);
+    const res = await sendPrompt(sender, 'lane-a', recorded(1000, 'c1000'));
     expect(res).toMatchObject({ ok: false, error: 'enter-ignored', draft: '[Pasted text #1]', submittable: true });
     expect(enters(calls)).toBe(2);
-    // ...and the rescue still sends exactly that chip.
+    // ...and the rescue still sends exactly that chip: the server that left it there knows it as ours (#6005).
     const rescue = phaseTmux({ start: CHIP, typed: CHIP });
-    expect(await submitEnter(deps(rescue.tmux), 'lane-a', '[Pasted text #1]')).toEqual({ ok: true });
+    expect(await submitEnter({ ...sender, tmux: rescue.tmux }, 'lane-a', '[Pasted text #1]')).toEqual({ ok: true });
   });
 
   // PROVENANCE, the "cleared by our own lane" arm: the box held something, this call cleared it, then typed.
@@ -233,6 +234,11 @@ describe('ownPasteChip: the decision, guard by guard', () => {
     const chipAndTail = CHIP.replace('[Pasted text #1]', '[Pasted text #1] amet consectetur');
     expect(ownPasteChip(chipAndTail, ONE, 'proven-empty')).toBeNull();
   });
+  it('CLOSING RULE: refuses a chip whose box is not in view down to its closing rule (#6005)', () => {
+    const rows = CHIP.split('\n'); const cut = rows.slice(0, rows.findIndex((row) => row.includes('[Pasted text #1]')) + 1).join('\n');
+    expect(draftOf(cut)).toBe('[Pasted text #1]');
+    expect(ownPasteChip(cut, ONE, 'proven-empty')).toBeNull();
+  });
   it('LINE COUNT: the stated count must be the newlines typed, and no count means one line', () => {
     const ten = Array.from({ length: 10 }, (_, j) => recorded(81, `L${j}`));
     expect(ownPasteChip(CHIP_LINES, ten, 'proven-empty')).toBe('[Pasted text #2 +9 lines]');
@@ -328,10 +334,11 @@ describe('sendPrompt submits a row-capped box that is provably what it typed (D-
     expect(await sendPrompt(deps(tmux), 'lane-a', TEXT.tall40)).toEqual({ ok: true });
   });
 
-  it('an Enter swallowed twice is enter-ignored; the marker row is the rescue\'s claim', async () => {
+  it('an Enter swallowed twice is enter-ignored, and not offered: the marker row is not the whole box', async () => {
     const { tmux, calls } = phaseTmux({ start: EMPTY, typed: TALL40, entered: [TALL40] });
     const res = await sendPrompt(deps(tmux), 'lane-a', TEXT.tall40);
-    expect(res).toMatchObject({ ok: false, error: 'enter-ignored', draft: markerRowOf(TALL40), submittable: true });
+    expect(res).toMatchObject({ ok: false, error: 'enter-ignored', draft: markerRowOf(TALL40) });
+    expect(res).not.toHaveProperty('submittable');
     expect(enters(calls)).toBe(2);
   });
   it('...but a BLANK marker row is no claim at all: enter-ignored with no submittable', async () => {
@@ -513,7 +520,7 @@ describe('adversarial cases (the branch verifier)', () => {
     const { tmux, calls } = phaseTmux({ start: EMPTY, typed, entered: [afterEnter] });
     const res = await sendPrompt(deps(tmux), 'lane-a', text);
     expect(res).toMatchObject({ ok: false, error: 'enter-ignored' });
-    expect(enters(calls)).toBe(2);
+    expect(enters(calls)).toBe(1); // no retry: the box is not our whole text in view (#6005)
   });
   it('B2 a box whose closing rule is missing after Enter (text still there) is NOT read as submitted', async () => {
     const { lines: rows, close } = boxSpan(TALL40);
@@ -521,7 +528,7 @@ describe('adversarial cases (the branch verifier)', () => {
     const { tmux, calls } = phaseTmux({ start: EMPTY, typed: TALL40, entered: [noRule] });
     const res = await sendPrompt(deps(tmux), 'lane-a', TEXT.tall40);
     expect(res).toMatchObject({ ok: false, error: 'enter-ignored' });
-    expect(enters(calls)).toBe(2);
+    expect(enters(calls)).toBe(1); // no retry: the box is not our whole text in view (#6005)
   });
   // THE SHORT-LINE SPLIT (inferred, not reproduced on macOS): if the head of a tall message of SHORT lines left as its
   // own turn, the remainder exactly fills the cap and is a suffix of ours. The arm cannot tell it from a hidden head.

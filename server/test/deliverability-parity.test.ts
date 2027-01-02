@@ -21,6 +21,7 @@ import { unreadableField } from './ioDoubles.js';
 import {
   DELIVERABILITY_FIXTURE, PARITY_NOW, PARITY_PID, probeOf, type DeliverabilityRow,
 } from './deliverabilityFixture.js';
+import { drawnBox } from './drawnBox.js';
 
 const ID = 'demo-parity-mesa';
 const UUID = 'a'.repeat(36);
@@ -56,7 +57,7 @@ const harness = (row: DeliverabilityRow): Harness => {
     if (args[0] === 'capture-pane') {
       // Echo whatever sendPrompt last typed: the happy three-capture script
       // without hand-scripting pane order per row.
-      return { ran: true, code: 0, stdout: lastLiteral === '' ? emptyBox : anyEchoBox(lastLiteral), stderr: '' };
+      return { ran: true, code: 0, stdout: drawnBox(lastLiteral === '' ? emptyBox : anyEchoBox(lastLiteral)), stderr: '' };
     }
     if (args[0] === 'send-keys') {
       if (args[3] === '-l') lastLiteral = args[5] ?? '';   // the text sits after `--` (D-5046)
