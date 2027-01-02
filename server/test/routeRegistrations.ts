@@ -70,6 +70,10 @@ export const KIT_INSTALL_SRC = read('server/src/kit/installRoutes.ts');
  *  the step-up), registered from `server.ts`. Read on its own so that "none consults the box token" is a measured zero over the file
  *  that holds them, and the census can hold `KIT_TWG_DOORS` to it in both directions. */
 export const KIT_TWG_SRC = read('server/src/kit/twgRoutes.ts');
+/** A further file that registers routes (Kit W26): the kit read as one JSON document, `GET /api/kit/document`, an
+ *  exempt-but-authenticated read registered from `server.ts`. Read on its own so the census can hold `KIT_DOCUMENT_DOORS` to it in
+ *  both directions. */
+export const KIT_DOCUMENT_SRC = read('server/src/kit/documentRoutes.ts');
 /** The TWELFTH file that registers routes and the ninth lane source (D-8181): the plan verbs' seven. `plan show` is a session-or-token
  *  read and the six writes are box-token lanes, every one consulting `checkMailToken` in its own registration. */
 export const PLAN_SRC = read('server/src/coord/planRoutes.ts');

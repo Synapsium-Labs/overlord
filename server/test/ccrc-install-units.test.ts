@@ -12,7 +12,7 @@ import { describeLinux, describeDarwin, itLinux } from './platformFixtures.js';
 import { installFixtureTree, installVersionedTree } from './installTreeFixture.js';
 import { takeExpectedPoison } from './containedTools.js';
 import { BOX_SETTINGS_TIMER_S } from '../../shared/api.js';
-import { here, REPO, realPath, BASH, treeRoot, ccrcIn, treeFile, placed, freshBox, ccrcEnv, runInstall, runLauncherVersion, pathWithout, read, dotCcrc, preexisting, gitInit, unitDir, SLICE_DIR, UNIT_FILES, systemctlCalls, FLEET_URL, FLEET_TOKEN, runInstallTty, itInstalls, installBudgetMs, type Result } from './ccrc-installFixture.js';
+import { here, REPO, realPath, BASH, treeRoot, ccrcIn, treeFile, placed, freshBox, ccrcEnv, runInstall, runLauncherVersion, pathWithout, read, dotCcrc, preexisting, gitInit, unitDir, SLICE_DIR, UNIT_FILES, systemctlCalls, FLEET_URL, FLEET_TOKEN, runInstallTty, INSTALL_TTY_HOOK_MS, itInstalls, installBudgetMs, type Result } from './ccrc-installFixture.js';
 
 removeTmpFixturesEachTest();
 
@@ -1363,6 +1363,9 @@ describeDarwin('ccrc install --role fleet: the agent job, and the one this box m
     const r = await runInstallTty(home, ['install', '--role', 'fleet'], [FLEET_URL, FLEET_TOKEN]);
     return { home, r };
   })());
+  // The run is awaited here, under a bound above the pty's guard, so no case waits for it whichever runs first (#6067).
+  // Not at module scope: this file's load-time installs block the loop there, and hooks run only after them.
+  beforeAll(async () => { await box(); }, INSTALL_TTY_HOOK_MS);
 
   it('the run this describe measures succeeded', async () => {
     const { r } = await box();
