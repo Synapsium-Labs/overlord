@@ -126,7 +126,8 @@ describe('our own whole text, both Enters swallowed over a saved draft', () => {
 });
 
 // A row costs two kills, and each kill a look before the next: at 50 ms a look and 50 ms a wait, nineteen rows are 37 kills in under 4 s.
-// The pane is as tall as the fleet's, 50 rows, where a box is at its row limit with twenty: one of them could be out of view, so it gets no key.
+// The pane is as tall as the fleet's, 50 rows, where a box is at its row limit with twenty: one of them could be out of view.
+// So after two ignored Enters, no clearing key goes out; the text stays.
 describe('how long one clean-up of our own text may take', () => {
   const rows = (n: number): string => Array.from({ length: n }, (_v, i) => `row ${i + 1} of our own message`).join('\n');
   /** Both Enters swallowed over a saved draft, a look taking `look` ms from the first kill on. */
@@ -139,8 +140,8 @@ describe('how long one clean-up of our own text may take', () => {
   it('nineteen rows, one under the limit, are cleared to the last one, and the draft comes back', async () => {
     const { t, res } = await cleaned(19, 50); expect(count(t, 'C-u')).toBe(37); expect([t.box, t.stash]).toEqual([DRAFT, null]); expect(res).toMatchObject({ ok: false, error: 'enter-ignored-restored' });
   });
-  it('twenty rows, the limit, get no key: our text stays in the box, the draft in the stash, and the log says where it is', async () => {
-    const { t, res } = await cleaned(20, 50); expect([count(t, 'C-u'), count(t, 'C-s')]).toEqual([0, 1]); expect([t.box, t.stash]).toEqual([rows(20), DRAFT]); expect(res).toMatchObject({ ok: false, error: 'enter-ignored' });
+  it('twenty rows, the limit: after two ignored Enters, no clearing key goes out; the text stays in the box, the draft in the stash, and the log says where it is', async () => {
+    const { t, res } = await cleaned(20, 50); expect(count(t, 'Enter')).toBe(2); expect([count(t, 'C-u'), count(t, 'C-s')]).toEqual([0, 1]); expect([t.box, t.stash]).toEqual([rows(20), DRAFT]); expect(res).toMatchObject({ ok: false, error: 'enter-ignored' });
     expect(warned.filter((l) => l.includes("with the draft still in Claude Code's stash (the box holds text this send cannot prove its own)"))).toHaveLength(1);
   });
   it('looks that are slow end it at its limit: what is left stays, and so does the draft in the stash', async () => {

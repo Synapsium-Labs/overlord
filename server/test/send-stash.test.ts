@@ -682,7 +682,8 @@ describe("onDraft: 'stash' (D-5911)", () => {
       expect(res).toEqual({ ok: true });
     });
 
-    // #6005: any 24 characters in a row of ours in the box count as ours still there, so a restored draft that shares them is not confirmed.
+    // #6005: any 24 consecutive characters of ours in the box, whitespace removed, count as ours still there, so a restored draft that
+    // shares them is not confirmed.
     it.each([
       ['a restored draft that shares fewer than 24 characters with ours is not mistaken for our text', 20, { ok: true }],
       ['one that shares 24 or more is not confirmed, and is left alone', 30, { ok: false, error: 'enter-ignored' }],

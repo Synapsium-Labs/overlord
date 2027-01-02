@@ -127,9 +127,10 @@ The second implementation part of the slice (#5670), with #6002 and #6005. It fo
   columns and wrap a word that would end at 218. None shows 217, and a word that would end there counts as wrapped, by ruling: refusing it
   would stop between 16% and 60% of ordinary messages of several rows, by a count over the manual's prose at 120 to 220 columns.
 - **A typed tab** is one tab, or one to eight spaces, in the row (`typedRows.ts#drawnTo`). Spaces typed next to it still count on top.
-- **`ok` needs a later look** that shows the text gone. A box that still holds ANY 24 characters in a row of ours, our first ones included, is not
-  "gone", nor one that holds the whole of a shorter text. The price: a person's next draft that shares 24 or more characters with ours,
-  right after a real send, reads "not confirmed". That is the safe direction.
+- **`ok` needs a later look** that shows the text gone. It does not read as gone while the box holds any piece of it: 24 consecutive UTF-16
+  units after whitespace is removed, or the whole text when it is shorter than that. A send that saw its first line come up in the box also
+  goes by that line's start: its first 24 characters, spaces counted, or all of a shorter line. The price: a person's next draft that holds
+  such a piece, or starts that way, right after a real send, reads "not confirmed". That is the safe direction.
 - **"Send it" is offered, and presses, only where the whole box is the one row it names.** Of a longer text, one line drawn over several
   rows included, a press names the first row, which another attempt can share. It then sent that other text. Now such a text is not
   offered, and the press of an older button answers `box-mismatch`: no Enter, the text stays.
@@ -159,8 +160,9 @@ The second implementation part of the slice (#5670), with #6002 and #6005. It fo
 - **A clear of our own text may take 6 s**, which fits nineteen rows at two presses a row with looks of up to about 115 ms. Other clears
   keep 3 s.
 - **Our own text in a box at its row limit gets no clear.** In the fleet's 50-row pane the limit is twenty rows, so a clear works up to nineteen. At the
-  limit a row can be out of view, so the box cannot be proven ours: no key, our text stays in the box, the draft stays in the stash, and
-  one warn line says where it is. On main a box of exactly twenty rows was cleared and the draft came back; one of more rows was not.
+  limit a row can be out of view, so a clean-up cannot prove the box ours. Enter does go to it, as this call typed the text: after two
+  ignored Enters, no clearing key goes out; the text stays in the box, the draft in the stash, and one warn line says where it is.
+  On main a box of exactly twenty rows was cleared and the draft came back; one of more rows was not.
 - The mail and idle lanes keep their own rules (attempts, back-off, parking, once per compaction). Only what the sender does changed.
 
 ## What cannot be seen
@@ -188,8 +190,9 @@ The second implementation part of the slice (#5670), with #6002 and #6005. It fo
   the text stays in the box. An accent spelled as one character or as two is the same text. No capture shows the others.
 - **A refused text typed over a saved draft leaves the draft in Claude Code's stash** when the box cannot be proven ours. The log says so.
   Later mail for that session is held back until someone brings the draft back.
-- **A text edited so far that no 24 characters in a row of it are left** reads as gone. Every such stretch counts, from the first
-  character on.
+- **A text edited so far that no piece of it is left** reads as gone. A piece is 24 consecutive UTF-16 units after whitespace is removed,
+  or the whole text when it is shorter than that, and every one counts, from the first character on. Where the first row still starts as
+  our first line did, the text does not read as gone either (above).
 - **A short text of ours inside a person's next line.** A person who types `it is ok now` right after a real `ok` gets a false "not
   confirmed", and a retry would send it twice.
 - **A mail notice left in the box with one space changed** holds that session's mail on every pass.

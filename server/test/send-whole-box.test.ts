@@ -311,7 +311,7 @@ describe('a text is gone only when none of it is left', () => {
   });
 });
 
-describe('a text whose Enter was ignored is held while any 24 characters in a row of it are left', () => {
+describe('a text whose Enter was ignored is held while any 24 consecutive characters of it, whitespace removed, are left', () => {
   const LETTERS = 'abcdefghijklmnopqrstuvwxyz'; const NOTICE = mailNudgeOf(ID, { fromId: 'lane-b-project-a', subject: 'news' }).line;
   it.each<[string, string, string]>([
     ['one letter changed at each end', LETTERS, 'ZbcdefghijklmnopqrstuvwxyZ'], ['two letters changed at its start', LETTERS, 'ZZcdefghijklmnopqrstuvwxyz'],

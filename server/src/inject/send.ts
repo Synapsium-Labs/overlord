@@ -664,8 +664,10 @@ async function enterIgnored(
   if (last.read === 'seen' && last.seen === 'maybe-restored') return { ok: false, error: 'enter-ignored', pane: (stuck ?? '').slice(-PANE_TAIL) };
   // THE NAME STAYS `enter-ignored`, for one Enter as for two: no look showed
   // the text taken. It may have been, all the same: a person's next draft that
-  // shares 24 characters with a text that left reads as that text still there
-  // (`stillHolds`). What CANNOT survive an absent box is the CLAIM beside it:
+  // shares a piece with a text that left reads as that text still there: 24
+  // consecutive UTF-16 units after whitespace is removed, the whole text when
+  // it is shorter than that, or the start of its first row (`stillHolds`).
+  // What CANNOT survive an absent box is the CLAIM beside it:
   // `submittable` asserts "the box row IS the message and one Enter sends
   // exactly it", and `draft` is the correspondence claim `submitEnter` gates
   // that rescue on. With no box in the capture, `draftOf` would hand both of
@@ -711,8 +713,9 @@ const CLEAR_OWN_POLL_MS = 50;
 const CLEAR_BUDGET_MS = 3000;
 /**
  * The same ceiling where the text is proven our own. In the fleet's 50-row pane that is at most nineteen rows: a box at its row limit,
- * twenty there, can hide a row, so it is never proven ours and gets no key (`holdsWhole`). Our text stays in it, the draft in the stash,
- * and one warn line says where. Nineteen rows are 37 presses, each after a look: 3.6 s at 50 ms a look, which `CLEAR_BUDGET_MS` cuts off
+ * twenty there, can hide a row, so a clean-up never takes it for ours (`holdsWhole` with `unproven`). Enter does go to it, as this call
+ * typed the text: after two ignored Enters, no clearing key goes out; the text stays in the box, the draft in the stash, and one warn
+ * line says where. Nineteen rows are 37 presses, each after a look: 3.6 s at 50 ms a look, which `CLEAR_BUDGET_MS` cuts off
  * after 15 rows, with the rest in the box and the draft still in the stash. Looks slower than about 115 ms end it before its last row.
  */
 const CLEAR_OWN_BUDGET_MS = 6000;
@@ -1108,9 +1111,11 @@ export function ownRenderedBox(ansiPane: string, parts: readonly string[], prove
  * plus this correspondence.
  *
  * WHAT IT PROVES, no more: the box equals our text UP TO WHITESPACE (`squash` erases every space, newline and blank
- * row, which wrapping moves), so no non-space character is added or removed. That is enough for a resume: one Enter
- * sends exactly our non-space characters, and no second copy of them exists. It does NOT prove a bare chip row's
- * content in `'whole'` mode (no provenance: a human would have to paste over 800 characters at exactly that position).
+ * row, which wrapping moves), so no non-space character is added or removed. That alone is not enough for a resume's
+ * Enter (#6005): right before each one, a fresh look has to show this again and every row as typed, spaces included
+ * (`holdsWhole` with `unproven`, which asks `boxAsTyped` beside this), and the text has to be still meant for this
+ * session (`OwnText.gate`). It does NOT prove a bare chip row's content in `'whole'` mode (no provenance: a human would
+ * have to paste over 800 characters at exactly that position).
  */
 function renderedAsTyped(ansiPane: string, parts: readonly string[], head: 'tail' | 'whole'): string | null {
   const rows = boxRows(ansiPane);
@@ -1214,12 +1219,13 @@ function lessLastBackslashes(text: string): string {
 }
 
 /**
- * #6005. `echoed`, or the box still holds a piece of `text` anywhere in it: ANY `ECHO_NEEDLE` characters in a row, its first ones
- * included, or the whole of a shorter text. A person can put words in front of a text whose Enter was swallowed, take a space out of its
- * first row, or rewrite its end: the marker row then no longer starts as ours does, and that read as "the turn was taken" for a text
- * nobody sent. Compared without spaces, as an edit of them is no departure; trailing backslashes are left out for `renderedAsTyped`'s
- * reason. The cost is on the safe side: a person's next draft that shares such a piece with a text that WAS sent (or holds the whole of
- * a short one) reads as ours still there, so the send is not confirmed. A text edited so far that no such piece is left reads as gone.
+ * #6005. `echoed`, or the box still holds a piece of `text` anywhere in it: ANY `ECHO_NEEDLE` consecutive UTF-16 units after whitespace is
+ * removed, its first ones included, or the whole text when it is shorter than that. A person can put words in front of a text whose Enter
+ * was swallowed, take a space out of its first row, or rewrite its end: the marker row then no longer starts as ours does, and that read as
+ * "the turn was taken" for a text nobody sent. Compared without spaces, as an edit of them is no departure; trailing backslashes are left
+ * out for `renderedAsTyped`'s reason. The cost is on the safe side: a person's next draft that shares such a piece with a text that WAS
+ * sent (or holds the whole of a short one) reads as ours still there, so the send is not confirmed. A text edited so far that no such piece
+ * is left, and `echoed` no longer holds, reads as gone.
  */
 const stillHolds = (text: string, echoed: StillInBox): StillInBox => {
   const own = lessLastBackslashes(squash(text));
