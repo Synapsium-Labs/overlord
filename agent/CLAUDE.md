@@ -131,6 +131,13 @@ get wrong when editing `src/whitelist.ts`.
   argv or environment; the only spawn is the same fixed settings printer. It never throws: its answer is the box's frame
   or a `reason` (`timeout`, `transport`, `box-unsupported`). `agent/test/testbox-kit-op.test.ts`'s source scan holds the
   no-exec rule (it has no `whitelist-subset` 4c row, which would count the body as a second caller).
+  **`testbox-twg`** (Kit wave 23, `src/testboxTwgOp.ts`) carries the Atlassian CLI's staging run in two acts, which
+  `validateReq` reads through `readTestboxTwgReq` before any case body (`bad-request` otherwise): it opens a box
+  connection and answers the box's one-time value with a handle, then sends the one signed frame the server made for that
+  value over the same connection. The agent holds no signing key, checks no signature and never parses the signed text:
+  `validateReq` holds both to a length and the signature to its alphabet, no more. The value, the frame and the handle are
+  used only inside those two acts and reach no spawn, path, argv or environment; the only spawn is the same
+  fixed settings printer. It never throws: its answer is the box's own or a `reason`.
 - The **`testbox-admin` op** (test box connect spec §2.1, §2.11, plan TC11, D-8166) is the fifth. It spawns the absolute
   launcher (`updateLauncherPath`) with `testbox-admin <sub> [--name=value…] --from agent`, the words built ONLY by
   `buildTestboxAdminArgv` (`shared/testbox-admin.ts`, the one builder the server's local arm calls too) from typed

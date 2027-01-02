@@ -868,10 +868,16 @@ while sign-in is dark) consults no box token and is session-gated when armed. Al
   Kit's reads, `GET /api/kit`, `GET /api/kit/drift` and `GET /api/kit/seed`, are session-gated when armed. Its writes,
   `POST /api/kit/seed`, `PUT /api/kit/layers/:scope/:key` and `PUT /api/kit/sources/:name`, ask the account gate,
   with step-up for applying the seed or widening a layer or source trust. None consults the box token. The hand run's kit
-  read, `GET /api/kit/route` (Kit W3 PR B), is the one kit door that does: its one caller is `overlord run`, the operator's own
+  read, `GET /api/kit/route` (Kit W3 PR B), is the one of these seven that does: its one caller is `overlord run`, the operator's own
   shell on the fleet box through `ccrc-api`, so it checks the box token in its own `onRequest` and sits in `auth/gate.ts`'s
   EXEMPT table; it writes nothing. All seven register from `server/src/kit/routes.ts`, which the census checks against
   `KIT_DOOR_KEYS` in both directions, outside the coordination-write counts.
+  The kit document's read, `GET /api/kit/document` (Kit W26: the whole kit as one JSON document), is a dual-credential read in
+  `auth/gate.ts`'s EXEMPT table, in the settings document's shape: the Kit page's Edit as JSON reads it with a session,
+  `overlord kit show` reads it cookieless through `ccrc-api kit show` with the box token, and with sign-in armed a caller
+  holding neither is refused before the store is read. It writes nothing. It registers from `server/src/kit/documentRoutes.ts`,
+  which the census checks against `KIT_DOCUMENT_DOORS` in both directions, outside the coordination-write counts and the lane
+  totals.
   The console sign-in doors for remote OAuth MCP services (Kit W5), `GET /api/kit/services`,
   `POST /api/kit/services/:service/sign-in`, `GET /api/kit/oauth/callback`, `POST /api/kit/services/:service/sign-in/code`,
   `POST /api/kit/services/:service/check` and `POST /api/kit/services/:service/sign-out`, are session-gated when armed and
@@ -885,13 +891,17 @@ while sign-in is dark) consults no box token and is session-gated when armed. Al
   flow already names one of the install's packages. None is EXEMPT. They register from `server/src/kit/installRoutes.ts`,
   which the census checks against a hand-kept `KIT_INSTALL_DOORS` in both directions, outside the coordination-write counts.
   The console doors of the server's own Atlassian CLI (Kit wave 23), `POST /api/kit/twg/binary`, `POST /api/kit/twg/sign-in`,
-  `GET /api/kit/twg/sign-in`, `POST /api/kit/twg/sign-in/cancel`, `POST /api/kit/twg/check` and `POST /api/kit/twg/sign-out`,
-  are session-gated when armed and consult no box token. Each asks the account gate, the binary's placement and the sign-in with
-  a step-up and the others without one, so each refuses `auth-off` while sign-in is dark. The placement downloads the one pinned
-  build from its pinned address and keeps it only when its bytes are the pin's; no address, version or hash comes from the console.
-  The device address and code go once to the console session that started the sign-in, never to its state read, a log line, a feed
-  row or a notice. None is EXEMPT. They register from `server/src/kit/twgRoutes.ts`, which the census checks against a hand-kept
-  `KIT_TWG_DOORS` in both directions, outside the coordination-write counts.
+  `GET /api/kit/twg/sign-in`, `POST /api/kit/twg/sign-in/cancel`, `POST /api/kit/twg/check`, `POST /api/kit/twg/sign-out`,
+  `POST /api/kit/twg/staging`, `GET /api/kit/twg/staging` and `POST /api/kit/twg/staging/cancel`,
+  are session-gated when armed and consult no box token. Each asks the account gate, the binary's placement, the sign-in and the
+  staging run's start with a step-up and the others without one, so each refuses `auth-off` while sign-in is dark. The placement
+  downloads the one pinned build from its pinned address and keeps it only when its bytes are the pin's; the build's address,
+  version and hash never come from the console. The device address and code go once to the console session that started the sign-in
+  or the staging run, never to a state read, a log line, a feed row or a notice. A staging run is started on the test box by a start
+  the server signs. The server alone judges a full run's report, and the live sign-in is refused without a pass for the pinned build
+  and the current run rules; a limited run's report is kept and never judged. The entered site, project, space and hidden work item
+  never reach a log line, a feed row, a notice or a kept report. None is EXEMPT. They register from `server/src/kit/twgRoutes.ts`,
+  which the census checks against a hand-kept `KIT_TWG_DOORS` in both directions, outside the coordination-write counts.
   The settings document's read, `GET /api/settings` (settings plan 2026-12-13, wave S1), is a dual-credential read in
   `auth/gate.ts`'s EXEMPT table, the `GET /api/landing` shape: the console's Edit as JSON page reads it with a session, the
   settings CLI's `overlord settings export` reads it cookieless through `ccrc-api settings show` with the box token, and with
