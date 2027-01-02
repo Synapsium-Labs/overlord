@@ -17,19 +17,19 @@ capability: renewal-checks
   Scenario: TBD-restart-other-refused - The session moved to another conversation after the caller checked it, in the registry or in the live process
     - WHEN The guarded restart runs
     - THEN It is refused, and the session, its unit, its journal and its registry entry are unchanged
-  Scenario: TBD-restart-record-unproven - The live process's record names another process, carries an older start time, carries one that is not a string, has none, or is cut short
+  Scenario: TBD-restart-record-unproven - The live process's record is another process's, has an older, missing or malformed start time, or is cut short
     - WHEN The guarded restart runs
     - THEN It is refused as unread, and nothing is stopped or started
   Scenario: TBD-restart-lock-refused - Another process holds the session's conversation lock for longer than the wait
     - WHEN The guarded restart runs
     - THEN It is refused as locked, and nothing is touched
-  Scenario: TBD-restart-old-supervisor - The session has no supervisor, or its supervisor was started before the update, or is not shown to be running the updated code
+  Scenario: TBD-restart-old-supervisor - The session has no supervisor, or one not shown to have been started on the updated code
     - WHEN The guarded restart runs
     - THEN It is refused as locked, and nothing is touched
   Scenario: TBD-restart-name-moved - The new conversation was started, and the registry then names another one
     - WHEN The restart gives its answer
     - THEN It reports neither success nor a put-back, changes nothing more, and tells a guarded caller never to try again
-  Scenario: TBD-restart-put-back-unproven - The new conversation has no receipt, or its wake failed, and the old name, the old account or the sleep cannot be proven back
+  Scenario: TBD-restart-put-back-unproven - The new conversation has no receipt, or its wake failed, and the old state cannot be proven back
     - WHEN The restart gives its answer
     - THEN It does not say that the old name is back, and tells a guarded caller never to try again
   Scenario: TBD-restart-back-retry - The new conversation has no receipt, and the old name was read back
