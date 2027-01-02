@@ -473,9 +473,8 @@ export function walkStrings(v: unknown, mask: (s: string) => string): unknown {
     // instance is never passed through unmasked.
     const toJSON = (v as { toJSON?: unknown }).toJSON;
     if (typeof toJSON === 'function') return walkStrings((toJSON as () => unknown).call(v), mask);
-    const out: Record<string, unknown> = {};
-    for (const [k, x] of Object.entries(v)) out[k] = walkStrings(x, mask);
-    return out;
+    // `fromEntries` defines each key as the copy's own, so a key named `__proto__` is kept like any other.
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walkStrings(x, mask)]));
   }
   return v;
 }
