@@ -153,12 +153,13 @@ describe('a kit document the mask touched (strict expected failures until the im
       mkdirSync(path.join(root, '.ccrc'), { recursive: true });
       writeFileSync(path.join(root, '.ccrc', 'auth.scrypt'), `${await hashLine('fixture passphrase', { n: 1024, r: 8, p: 1, keylen: 32 }, 1)}\n`, { mode: 0o600 });
       const hidden = ['sk', 'learn', 'plugins'].join('-');
-      // A seeded package keeps the key the seed read, so this one's name is whole and its source alone is masked.
-      const pkg = (name: string, source: string): KitPackage => ({ name, source, version: '1.0.0', kind: 'claude-code-plugin', parts: { skills: [], agents: [], mcpServers: [], hookEvents: [] } });
+      // A seeded package keeps the key the seed read, so this one's name is whole while its source and its version are masked.
+      const pkg = (name: string, source: string, version: string): KitPackage => ({ name, source, version, kind: 'claude-code-plugin', parts: { skills: [], agents: [], mcpServers: [], hookEvents: [] } });
       const coord = new CoordStore(openCoordDb(path.join(root, '.ccrc', 'coord.db')));
       const db = coord.db;
       expect(applySeed(db, {
-        homesRead: 1, homesUnread: [], majority: [], leftOut: [], packages: [pkg('plain-tool@market-a', 'market-a'), pkg('plot-tool', hidden)],
+        homesRead: 1, homesUnread: [], majority: [], leftOut: [],
+        packages: [pkg('plain-tool@market-a', 'market-a', '1.0.0'), pkg('plot-tool', hidden, ['1.0.0', hidden].join('-'))],
         sources: [{ name: 'market-a', kind: 'github', location: 'org-a/market-a', trusted: true }, { name: hidden, kind: 'github', location: 'org-a/plugins', trusted: true }],
         roleLayers: [{ scope: 'role', key: 'worker', packages: ['plain-tool@market-a', 'plot-tool'] }],
       } as SeedPlan, 'actor-a', 1)).toBe('seeded');
@@ -175,15 +176,15 @@ describe('a kit document the mask touched (strict expected failures until the im
         const text = JSON.stringify(edited);
         const planned = await app.inject({ method: 'POST', url: '/api/kit/document/plan', headers: { cookie }, payload: { text } });
         expect(planned.statusCode, planned.body).toBe(200);
-        const plan = planned.json().plan as { planHash: string; stepUp: boolean; lines: { group: string; path: string; word: string | null }[] };
+        const plan = planned.json().plan as { planHash: string; stepUp: boolean; lines: { group: string; path: string; word: string | null; text: string }[] };
         const res = await app.inject({ method: 'PUT', url: '/api/kit/document', headers: { cookie }, payload: { text, planHash: plan.planHash } });
-        return { said: plan.lines.map((l) => [l.group, l.path, l.word ?? '-'].join(' ')), stepUp: plan.stepUp, res };
+        return { lines: plan.lines, said: plan.lines.map((l) => [l.group, l.path, l.word ?? '-'].join(' ')), stepUp: plan.stepUp, res };
       };
       const tables = () => ['kit_layers', 'kit_sources', 'kit_packages', 'kit_events'].map((t) => db.prepare(['SELECT * FROM', t].join(' ')).all());
       const doc = (await app.inject({ method: 'GET', url: '/api/kit/document', headers: { cookie } })).json().document as Doc;
       const at = doc.sources.findIndex((s) => hasSecretMaskNotice(s.name));
       expect(doc.sources.map((s) => [hasSecretMaskNotice(s.name), hasSecretMaskNotice(s.location)].join(' ')).sort()).toEqual(['false false', 'true false']);
-      expect(doc.packages.map((p) => [p.name, hasSecretMaskNotice(p.source)].join(' '))).toEqual(['plain-tool@market-a false', 'plot-tool true']);
+      expect(doc.packages.map((p) => [p.name, hasSecretMaskNotice(p.source), hasSecretMaskNotice(p.version)].join(' '))).toEqual(['plain-tool@market-a false false', 'plot-tool true true']);
 
       const before = tables();
       const same = await planAndApply(doc);
@@ -191,6 +192,19 @@ describe('a kit document the mask touched (strict expected failures until the im
       expect(same.stepUp).toBe(false);
       expect(same.res.statusCode, same.res.body).toBe(200);
       expect(tables(), 'an unedited document writes nothing').toEqual(before);
+
+      // Beside a masked name the location still counts, and beside a masked source the version. The rows those lines no longer stand for
+      // may be called missing too.
+      const changed = await planAndApply({
+        ...doc, sources: doc.sources.map((s, i) => (i === at ? { ...s, location: 'org-a/other' } : s)),
+        packages: doc.packages.map((p) => (p.name === 'plot-tool' ? { ...p, version: '2.0.0' } : p)),
+      });
+      const named = changed.lines.filter((l) => !String(l.word).endsWith('-missing'));
+      expect(named.map((l) => [l.group, l.path, l.word].join(' ')).sort()).toEqual(['refused packages.1 package-differs', ['refused', ['sources', at].join('.'), 'source-differs'].join(' ')]);
+      for (const l of named) expect(l.text, 'says to spell it in full').toMatch(/full/i);
+      expect(changed.res.statusCode, changed.res.body).toBe(409);
+      expect(changed.res.json()).toMatchObject({ ok: false, error: 'has-refused' });
+      expect(tables(), 'a changed masked line writes nothing').toEqual(before);
 
       const off = await planAndApply({ ...doc, sources: doc.sources.map((s, i) => (i === at ? { ...s, trusted: false } : s)) });
       expect(off.said).toEqual([['distrusted', ['sources', at].join('.'), '-'].join(' ')]);

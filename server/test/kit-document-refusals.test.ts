@@ -242,6 +242,7 @@ describe('what the kit document doors refuse (strict expected failures until the
         ['another location, and its trust', sourceAs(1, { location: 'org-b/market-b', trusted: true }), ['sources.1 market-b source-differs']],
         ['a good widening beside a bad line', { ...sourceAs(1, { trusted: true }), packages: doc.packages.slice(0, 2) }, ['packages plain-tool@market-a package-missing']],
         ['a package nobody holds', roleAs({ worker: ['plain-tool@market-a', 'absent-tool@market-a'] }), ['layers.role.worker absent-tool@market-a unknown-package']],
+        ['two packages nobody holds', roleAs({ worker: ['plain-tool@market-a', 'ghost-tool@market-a', 'absent-tool@market-a'] }), ['layers.role.worker absent-tool@market-a,ghost-tool@market-a unknown-package']],
         ['the built-in ccrc', roleAs({ worker: ['plain-tool@market-a', 'ccrc'] }), ['layers.role.worker ccrc unknown-package']],
         ['a version that names no tree', roleAs({ worker: ['plain-tool@market-a', 'moving-tool@market-a'] }), ['layers.role.worker moving-tool@market-a version-not-concrete']],
         ['a hook for the Overlord', roleAs({ overlord: ['guard-tool@market-a', 'plain-tool@market-a'] }), ['layers.role.overlord guard-tool@market-a overlord-hook']],
@@ -259,7 +260,7 @@ describe('what the kit document doors refuse (strict expected failures until the
         const plan = planned.json().plan as { planHash: string; lines: Line[] };
         const named = plan.lines.filter((l) => l.group === 'refused');
         expect(named.map((l) => [l.path, l.names.join(','), l.word ?? '-'].join(' ')).sort(), what).toEqual(refused);
-        for (const l of named) for (const part of [l.names[0], l.word]) expect(l.text, [what, 'its text names it and says its word'].join(': ')).toContain(part);
+        for (const l of named) for (const part of [...l.names, l.word]) expect(l.text, [what, 'its text names all it is about and says its word'].join(': ')).toContain(part);
         // Its own hash, and a hash of nothing: the lines answer before the preview's hash is compared. This session never steps up, and
         // some of these documents widen too, so the lines answer before the step-up is asked.
         for (const planHash of [plan.planHash, 'a'.repeat(64)]) {

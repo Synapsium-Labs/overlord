@@ -116,6 +116,7 @@ describe('Edit as JSON, previewed and confirmed (strict expected failures until 
 
       fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
       const load = await screen.findByRole('button', { name: 'Load the current kit' });
+      expect(screen.queryByRole('button', { name: 'Confirm' }), 'a preview the store has moved past is not confirmed again').toBeNull();
       expect(hashes, 'the second confirm is of the second preview').toEqual([first.planHash, second.planHash]);
       expect(page(), 'the refusal leaves the operator\'s text').toContain(own);
       expect(reads, 'the page loads nothing by itself').toBe(1);

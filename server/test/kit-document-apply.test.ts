@@ -13,7 +13,8 @@
 //   `trusted`, `distrusted`, `hook`, `installed`, `kept` or `refused`; its `path` is the dotted path of the document's own line it is
 //   about (`sources.1`, `packages.0`, `layers.role.worker`), or of the section for a stored line the document leaves out; its `names`
 //   are the packages, or the source, it is about, sorted; its `word` is the refusal word of a `kept` or `refused` line, else null; its
-//   `text` is the plain words. A layer has one `added` and one `removed` line at most, and a `hook` line names one package.
+//   `text` is the plain words. A layer has one `added` and one `removed` line at most, or one `kept` or `refused` line that names every
+//   package its word is about, as the layer door's refusal does; a `hook` line names one package.
 // - A document the reader refuses answers 400 `bad-document` with `problems`, each a path and its own word. A plan with a refused line
 //   is still a preview's answer; the apply refuses it 409 `has-refused` with the `plan`. `store-moved` answers 409 with `storeDigest`,
 //   the current digest, at both doors, and `plan-moved` 409 with the new `plan`.
@@ -114,6 +115,11 @@ describe('the kit document, previewed and applied (strict expected failures unti
       expect(plan.stepUp).toBe(false);
       expect(kitEvents(db, 50), 'a preview writes no event').toHaveLength(eventsBefore);
       expect((await read()).storeDigest, 'a preview moves nothing').toBe(first.storeDigest);
+      // Two names leave a layer and one joins it: its removed line says both, and the gain asks the step-up though the layer ends shorter.
+      const swapped = await preview({ ...first, layers: { ...first.layers, role: { ...first.layers.role, coordinator: ['lint-rules@owner-tools'] } } });
+      expect(said(swapped)).toEqual(['added layers.role.coordinator lint-rules@owner-tools -', 'removed layers.role.coordinator plain-tool@market-a,review-tools@market-a -']);
+      for (const line of swapped.lines) for (const name of line.names) expect(line.text, [line.group, 'names all it is about'].join(' ')).toContain(name);
+      expect(swapped.stepUp, 'a layer that gains a name, though it ends shorter').toBe(true);
 
       const done = await apply(edited, plan.planHash);
       expect(done.statusCode, done.body).toBe(200);
@@ -342,6 +348,14 @@ describe('the kit document, previewed and applied (strict expected failures unti
       expect(hookLine('loose-tool@market-a')).not.toContain('PreToolUse');
       expect(hookLine('loose-tool@market-a'), 'the warning says what it warns of').toMatch(/hook/i);
       for (const l of plan.lines) for (const name of l.names) expect(l.text, [l.group, 'names what it is about'].join(' ')).toContain(name);
+      // A name that joins a project layer has its hook line as one that joins a role has.
+      const joined = await app.inject({
+        method: 'POST', url: '/api/kit/document/plan', headers: { cookie }, payload: { text: JSON.stringify({ ...first, layers: { ...first.layers, project: { 'project-b': ['review-tools@market-a'] } } }) },
+      });
+      expect(joined.statusCode, joined.body).toBe(200);
+      const joins = (joined.json().plan as Plan).lines.filter((l) => l.group === 'hook');
+      expect(joins.map((l) => [l.path, l.names.join(',')].join(' '))).toEqual(['layers.project.project-b review-tools@market-a']);
+      expect(joins[0]?.text).toContain('PreToolUse');
 
       const rows =() => ['kit_layers', 'kit_sources', 'kit_packages', 'kit_events'].map((t) => db.prepare(['SELECT * FROM', t].join(' ')).all());
       const before = rows();
@@ -350,9 +364,11 @@ describe('the kit document, previewed and applied (strict expected failures unti
       expect(asked.statusCode, asked.body).toBe(403);
       expect(asked.json()).toMatchObject({ ok: false, error: 'step-up-required' });
       expect(rows(), 'asked before anything is written').toEqual(before);
-      // Each widening asks for it alone: a name added to a stored layer, a name in a new one, and a source newly trusted.
+      // Each widening asks for it alone: a name added to a stored layer, one that takes another's place, a name in a new layer, and a
+      // source newly trusted.
       for (const [what, alone] of [
         ['a name added to a role', { ...first, layers: { ...first.layers, role: { worker: ['plain-tool@market-a', 'review-tools@market-a'] } } }],
+        ['a name in the place of another', { ...first, layers: { ...first.layers, role: { worker: ['review-tools@market-a'] } } }],
         ['a project layer that is new', { ...first, layers: { ...first.layers, project: { 'project-b': ['plain-tool@market-a'] } } }],
         ['a source newly trusted', { ...first, sources: edited.sources }],
       ] as const) {
