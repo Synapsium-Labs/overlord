@@ -182,17 +182,20 @@ export function applySeed(db: DatabaseSync, plan: SeedPlan, actor: string, at: n
  *  when there was none. The names are stored sorted and unique, as `KitLayer` says. A stored row that does not parse throws,
  *  naming it: the event's `before` would otherwise be null, and null means "no row". */
 export function setLayer(db: DatabaseSync, layer: KitLayer, actor: string, at: number): { before: KitLayer | null } {
-  return tx(db, () => {
-    const raw = db.prepare('SELECT scope, key, packages FROM kit_layers WHERE scope = ? AND key = ?').get(layer.scope, layer.key);
-    const before = raw === undefined ? null : layerOf(raw);
-    const after = sortedUnique(layer.packages);
-    db.prepare(
-      'INSERT INTO kit_layers (scope, key, packages, updatedAt, updatedBy) VALUES (?, ?, ?, ?, ?) '
-      + 'ON CONFLICT(scope, key) DO UPDATE SET packages = excluded.packages, updatedAt = excluded.updatedAt, updatedBy = excluded.updatedBy',
-    ).run(layer.scope, layer.key, JSON.stringify(after), at, actor);
-    appendEvent(db, at, actor, 'layer', { scope: layer.scope, key: layer.key, before: before === null ? null : before.packages, after });
-    return { before };
-  });
+  return tx(db, () => layerIn(db, layer, actor, at));
+}
+
+/** The body of `setLayer`, run inside a transaction the caller holds, as `trustIn` is for `setSourceTrust`. */
+function layerIn(db: DatabaseSync, layer: KitLayer, actor: string, at: number): { before: KitLayer | null } {
+  const raw = db.prepare('SELECT scope, key, packages FROM kit_layers WHERE scope = ? AND key = ?').get(layer.scope, layer.key);
+  const before = raw === undefined ? null : layerOf(raw);
+  const after = sortedUnique(layer.packages);
+  db.prepare(
+    'INSERT INTO kit_layers (scope, key, packages, updatedAt, updatedBy) VALUES (?, ?, ?, ?, ?) '
+    + 'ON CONFLICT(scope, key) DO UPDATE SET packages = excluded.packages, updatedAt = excluded.updatedAt, updatedBy = excluded.updatedBy',
+  ).run(layer.scope, layer.key, JSON.stringify(after), at, actor);
+  appendEvent(db, at, actor, 'layer', { scope: layer.scope, key: layer.key, before: before === null ? null : before.packages, after });
+  return { before };
 }
 
 /** THE ONE WRITER of an operator's trust change; 'absent' (and nothing written) for an unknown source. */
