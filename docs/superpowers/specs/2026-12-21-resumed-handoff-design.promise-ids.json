@@ -1,0 +1,27 @@
+{
+  "base": "220b26e9a2ea149fdeacde15f968216805088163",
+  "format": "promise-ids@0.11.0",
+  "ids": [
+    {
+      "capability": "session-continuity",
+      "id": "CTX-7",
+      "tbd": "TBD-interrupted"
+    }
+  ],
+  "item": null,
+  "scenarios": [
+    {
+      "id": "OVD-S61",
+      "tbd": "TBD-resume"
+    },
+    {
+      "id": "OVD-S62",
+      "tbd": "TBD-notice"
+    },
+    {
+      "id": "OVD-S63",
+      "tbd": "TBD-guard"
+    }
+  ],
+  "spec": "docs/superpowers/specs/2026-12-21-resumed-handoff-design.md"
+}
