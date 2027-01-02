@@ -8747,6 +8747,16 @@ export class FleetWatcher {
     return woke;
   }
 
+  /** One box capture for a row parked on `enter-ignored`, before its re-attempt (D-5838): true while the box is neither seen
+   *  changed since the park nor exactly `line`, our own nudge. An unreadable box holds; a row with no baseline takes this one. */
+  private async parkedBoxHolds(store: WatcherCoordPort, d: ReturnType<WatcherCoordPort['dueDeliveries']>[number], line: string, now: number): Promise<boolean> {
+    const box = await readBoxText({ tmux: this.deps.tmux, queue: this.deps.queue }, d.toId).catch(() => null);
+    this.parkProbeAt.set(d.id, now);
+    const seen = parkBoxSeen(box, d.parkBox);
+    if (seen === 'baseline') this.landed(store.baselineParkBox(d.id, box!), 'baselineParkBox', d.id);
+    return seen !== 'changed' && box !== line;
+  }
+
   /** The act on a failed nudge send, by `decideSendFailure`'s answer (guard order in `coord/delivery.ts`). */
   private async actOnSendFailure(store: WatcherCoordPort, d: ReturnType<WatcherCoordPort['dueDeliveries']>[number], error: string, now: number,
                                  gated: (d: ReturnType<WatcherCoordPort['dueDeliveries']>[number], gate: MailGate) => void,
@@ -9385,16 +9395,10 @@ export class FleetWatcher {
         // a box that cannot be read — is held: nothing pressed, nothing typed.
         // The row has still come through every gate above, so a recipient that
         // died is rejected there.
-        if (d.parkedAt !== null && d.parkReason === 'enter-ignored') {
-          const box = await readBoxText({ tmux: this.deps.tmux, queue: this.deps.queue }, d.toId).catch(() => null);
-          this.parkProbeAt.set(d.id, now);
-          const seen = parkBoxSeen(box, d.parkBox);
-          if (seen === 'baseline') this.landed(store.baselineParkBox(d.id, box!), 'baselineParkBox', d.id);
-          if (seen !== 'changed' && box !== nudge.line) {
-            gated(d, 'parked');   // D-5840
-            this.landed(store.holdParked(d.id, now + MAIL_PARK_RETRY_MS), 'holdParked', d.id);
-            continue;
-          }
+        if (d.parkedAt !== null && d.parkReason === 'enter-ignored' && await this.parkedBoxHolds(store, d, nudge.line, now)) {
+          gated(d, 'parked');   // D-5840
+          this.landed(store.holdParked(d.id, now + MAIL_PARK_RETRY_MS), 'holdParked', d.id);
+          continue;
         }
         const handover = handoverQuestionOf(this.deps, store, genOf.get(d.toId), origin);
         // `refuseIfTurnRunning` only when the live word that delivered is not
