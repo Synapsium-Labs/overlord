@@ -540,6 +540,7 @@ describe('the client stays closed', () => {
     const kitLanded = kitShowLanded();
     expect(routeKeys().size, `the settings document slice has ${landed ? '' : 'not '}landed, the kit document slice has ${kitLanded ? '' : 'not '}landed`)
       .toBe(131 + (landed ? 1 : 0) + (kitLanded ? 1 : 0));
+    expect(clientRoutes(), 'no row key twice').toHaveLength(routeKeys().size);
     expect(clientRoutes().find((r) => r.key === 'settings.show'), 'the settings show row, read-only, exactly when its slice has landed')
       .toEqual(landed
         ? expect.objectContaining({ method: 'GET', path: '/api/settings', needsId: false, query: [], family: null })
