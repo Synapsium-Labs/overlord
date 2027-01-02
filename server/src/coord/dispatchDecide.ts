@@ -11,7 +11,7 @@ import type { MeasuredRead } from '../io.js';
 import type { HookStateRead } from '../hookstate.js';
 import type { cutShort } from '../lifecycle.js';
 import { DISPATCH_ORPHANED_EVENT } from '../../../shared/dispatch-abandon.js';
-import { COORDINATOR_PAUSE_MARKER, MAIL_DISABLED_MARKER, holdReasonVerdict, type HoldReasonVerdict } from './rundefs.js';
+import { COORDINATOR_PAUSE_MARKER, MAIL_DISABLED_MARKER, actsOnClaimant, holdReasonVerdict, type HoldReasonVerdict } from './rundefs.js';
 import type { TurnVerdict } from './archiveDoor.js';
 import type { TurnMarkRead } from './stall.js';
 import { STOP_DONE_PARKED_IDLE_MS } from '../stopDone.js';
@@ -283,6 +283,11 @@ export function capShadowResumeLine(start: string, over: { limit: number; runnin
   const state = f.kind === 'awake' ? 'awake' : f.kind === 'gone' ? f.why : 'unmeasured';
   return `ccrc-server: cap-counts-working shadow: ${start} refused at ${over.running}/${over.limit}; `
     + `armed, a send-back to a worker ${state} is a resume and is not charged`;
+}
+
+/** A prepared destination must be a valid registry name and distinct from this run's coordinator. */
+export function validPreparedWorker(sessionId: unknown, claimedBy: string | null): sessionId is string {
+  return isRegistryId(sessionId) && !actsOnClaimant({ sessionId, claimedBy });
 }
 
 /** `self-dispatch`'s words: the other door, with the fields it takes (D-6096). */

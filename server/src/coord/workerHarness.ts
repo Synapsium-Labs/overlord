@@ -1,4 +1,5 @@
-import { isRegistryId, type RouteFields } from '../../../shared/api.js';
+import type { RouteFields } from '../../../shared/api.js';
+import { validPreparedWorker } from './dispatchDecide.js';
 
 /** One immutable observation per admitted request. Its identity also separates stores with identical local keys. */
 export interface WorkerScope {
@@ -94,7 +95,7 @@ export function selectWorker(host: WorkerHarness | null, request: WorkerScope, c
     const result = synchronous(host.prepare(scope, Object.freeze({ reservation, generation })));
     if (result === null || result.scope !== scope || result.reservation !== reservation || result.generation !== generation) return held;
     const { sessionId, workspace, branch } = result;
-    if (!isRegistryId(sessionId) || sessionId === claimant || !nonempty(workspace) || !nonempty(branch)) return held;
+    if (!validPreparedWorker(sessionId, claimant) || !nonempty(workspace) || !nonempty(branch)) return held;
     const destination = Object.freeze({ scope, reservation, generation, sessionId, workspace, branch });
     return { kind, destination, current() {
       try { return synchronous(host.current(scope, destination)) === true; } catch { return false; }
