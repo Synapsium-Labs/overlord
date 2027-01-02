@@ -14,7 +14,7 @@ import { describeLinux, describeDarwin, itLinux, itDarwin } from './platformFixt
 import { TREE_STUBS, installFixtureTree, rsyncRecorder } from './installTreeFixture.js';
 import { GPT_LANE_BINS } from './codexLaneFixture.js';
 import { PN_PIN_VERSION, NO_DIST, ensurePnFiles, plantPrivateNode, npmRan } from './privateNodeFixture.js';
-import { realPath, INSTALL_FAMILY_FILES, here, REPO, LANE_BINS_IN_LINE, treeRoot, ccrcIn, treeFile, placed, versionDir, healthyDoctorBox, FIXTURE_BINS, freshBox, ccrcEnv, replantDoctorStubs, runInstall, itInstalls, installBudgetMs, LANDING_TWO_INSTALL_MS, PERSONAL_TMUX_CONF_MS, SLOWEST_HOSTED_MS, SUITE_CASE_MS, runLauncherVersion, pathWithout, read, dotCcrc, mtime, preexisting, strays, DEFAULT_SEED, FIVE_ACCOUNT_ROSTER, gitInit, type Result } from './ccrc-installFixture.js';
+import { realPath, INSTALL_FAMILY_FILES, here, REPO, LANE_BINS_IN_LINE, treeRoot, ccrcIn, treeFile, placed, versionDir, healthyDoctorBox, FIXTURE_BINS, freshBox, ccrcEnv, replantDoctorStubs, runInstall, itInstalls, installBudgetMs, INSTALL_TTY_GUARD_MS, INSTALL_TTY_HOOK_MS, LANDING_TWO_INSTALL_MS, PERSONAL_TMUX_CONF_MS, SLOWEST_HOSTED_MS, SUITE_CASE_MS, runLauncherVersion, pathWithout, read, dotCcrc, mtime, preexisting, strays, DEFAULT_SEED, FIVE_ACCOUNT_ROSTER, gitInit, type Result } from './ccrc-installFixture.js';
 
 removeTmpFixturesEachTest();
 
@@ -632,6 +632,29 @@ describe('ccrc install: the fixture tree', () => {
         expect(at.map(([, n]) => n), `${file}: '${stem}' does not open through itInstalls(${runs})`).toEqual([runs]);
         expect(at.map(([, , m]) => m), `${file}: '${stem}' does not pass its minimum ${min ?? '(none)'}`).toEqual([min]);
       }
+    }
+  });
+
+  // #6067: a slow fleet install on a pty was killed at a fixed 19 s and read as the installer's own exit. The guard must
+  // leave one install its budget, and the hook that awaits the run must outlast the guard, or a hung install reads as a
+  // bare runner timeout.
+  it('the pty install: its guard leaves one install its budget, and the hook that awaits it outlasts the guard (#6067)', () => {
+    expect(INSTALL_TTY_GUARD_MS, 'the pty guard fell under one install\'s budget').toBeGreaterThanOrEqual(installBudgetMs(1));
+    expect(INSTALL_TTY_HOOK_MS, 'the hook that awaits the pty install no longer outlasts its guard').toBeGreaterThan(INSTALL_TTY_GUARD_MS);
+    // The two numbers hold nothing unless the helper and both callers still use them.
+    const fixture = read(join(here, 'ccrc-installFixture.ts'));
+    const helper = /^export function runInstallTty\([\s\S]*?\n\}\n/m.exec(fixture)?.[0] ?? '';
+    expect(helper, 'runInstallTty no longer arms its guard from INSTALL_TTY_GUARD_MS')
+      .toMatch(/^\s*const timer = setTimeout\(\(\) => \{ p\.kill\(\); finish\(-1\); \}, INSTALL_TTY_GUARD_MS\);$/m);
+    const callers = INSTALL_FAMILY_FILES.map((f) => ({ name: path.basename(f), src: read(f) }))
+      .filter(({ src }) => /\brunInstallTty\(/.test(src));
+    expect(callers.map((c) => c.name), 'the callers of runInstallTty changed: give a new one a hook and name it here')
+      .toEqual(['ccrc-install-units.test.ts', 'ccrc-install-role.test.ts']);
+    for (const { name, src } of callers) {
+      expect(src.match(/\brunInstallTty\(/g), `${name} starts a second pty install`).toHaveLength(1);
+      // The shared, memoised run, and then the hook that awaits that same run under the bound.
+      expect(src, `${name}: the shared pty install is not awaited by a beforeAll bounded by INSTALL_TTY_HOOK_MS`)
+        .toMatch(/^ {2}const (\w+) = \(\): Promise<\{ home: string; r: Result \}> => \(\w+ \?\?= \(async \(\) => \{\n(?: {4}[^\n]*\n)*? {4}const r = await runInstallTty\([^\n]*\n(?: {4}[^\n]*\n)*? {2}\}\)\(\)\);\n(?: {2}\/\/[^\n]*\n)* {2}beforeAll\(async \(\) => \{ await \1\(\); \}, INSTALL_TTY_HOOK_MS\);$/m);
     }
   });
 });
