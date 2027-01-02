@@ -266,6 +266,7 @@ export const REPLY_STORE_CAP_BELOW_REPORT_BOUND: boolean = MESSAGE_TEXT_MAX_BYTE
 
 /** One recorded reply as the chat reads it. `entryUuid` is the turn's last assistant entry, the key the live transcript merges on. */
 export interface OverlordReplyRow {
+  readonly work?: import('./replyWork.js').ReplyWork;
   readonly id: number;
   /** The server's clock at the record. */
   readonly at: number;

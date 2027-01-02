@@ -140,6 +140,9 @@ export const OPERATOR_MODEL_MIGRATIONS: readonly string[] = [
     throttled INTEGER NOT NULL DEFAULT 0
   );
   CREATE INDEX egress_refusals_at ON egress_refusals (at);`,
+  // Optional scalar offsets only. Existing and uncertain replies retain their full text.
+  `ALTER TABLE overlord_replies ADD COLUMN answerAt INTEGER;
+   ALTER TABLE overlord_replies ADD COLUMN toolCount INTEGER;`,
 ];
 
 /** The research lane's tables, in migration 5's order: the wipe form deletes every one (`researchStore.ts#wipeResearchInTx`),

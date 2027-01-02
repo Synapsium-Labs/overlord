@@ -28,6 +28,7 @@ import { ChatItemView } from '../session/ChatList';
 import type { ChatItem } from '../session/chatItems';
 import { ChatDivider } from './ChatDivider';
 import { ChatReply } from './ChatReply';
+import { ReplyTools } from './ReplyBody';
 import { ChatServerLine } from './ChatServerLine';
 import { ChatTicks } from './ChatTicks';
 import { PaneTurn } from './PaneTurn';
@@ -43,6 +44,8 @@ import { useSavedName } from '../lib/character';
 import './overlordChat.css';
 
 export interface OverlordChatProps {
+  readonly liveSessionId?: string;
+  readonly liveTerm?: number | null;
   readonly working?: boolean;
   readonly port: OverlordChatPort;
   /** The current generation's transcript rows, oldest first. */
@@ -107,7 +110,7 @@ function Row({ row, sessionId }: { row: ChatRow; sessionId: string }): ReactNode
   }
 }
 
-export function OverlordChat({ port, live, subscribe, working }: OverlordChatProps): ReactNode {
+export function OverlordChat({ port, live, liveSessionId, liveTerm, subscribe, working }: OverlordChatProps): ReactNode {
   const chat = useOverlordChat(port);
   // The chat names its speaker as the operator named the character (delegated rulings PR 1, choice C5), or as today.
   // A saved name is isolated inside the two sentences (review 4849 F9).
@@ -124,8 +127,15 @@ export function OverlordChat({ port, live, subscribe, working }: OverlordChatPro
   const designated = t !== null && t.designation === 'designated';
   // A reply an earlier generation's page already draws is not drawn again in the thread (`mergeLive`'s third argument).
   const earlierRows = [...chat.earlier.values()].flatMap((s) => s.rows);
-  const rows = t === null ? [] : mergeLive(chat.entries, designated ? live : [], replyIdsOf(earlierRows));
+  const rows = t === null ? [] : mergeLive(chat.entries, designated ? live : [], replyIdsOf(earlierRows),
+    liveSessionId === t.sessionId && liveTerm === t.term ? t.term : null);
   const sessionId = t?.sessionId ?? '';
+  // Both views read the same verified tools. Key by the actual record, never
+  // by display text, a question number or a previous session's reply id.
+  const tools = new Map<ChatEntry, ReactNode[]>();
+  for (const row of rows) if (row.kind === 'entry' && row.tools) {
+    tools.set(row.entry, row.tools.map(item => <ChatItemView key={item.key} item={item} id={sessionId} settled inPlace />));
+  }
 
   // Scrolled to the newest while the reader is at the foot; a reader who scrolled up stays where they are.
   useLayoutEffect(() => {
@@ -178,6 +188,7 @@ export function OverlordChat({ port, live, subscribe, working }: OverlordChatPro
   );
 
   return (
+    <ReplyTools.Provider value={tools}>
     <ThroneModes chat={chat} showOlder={showOlder} live={() => {
       pinned.current = true;
       if (scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight;
@@ -224,5 +235,6 @@ export function OverlordChat({ port, live, subscribe, working }: OverlordChatPro
       </div>
     </section>
     </ThroneModes>
+    </ReplyTools.Provider>
   );
 }

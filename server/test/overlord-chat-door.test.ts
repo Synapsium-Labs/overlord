@@ -510,7 +510,7 @@ describe('GET /api/overlord/chat: the Overlord\'s replies, their response rows a
   const STAMP = { boot: { kind: 'measured', epoch: 1 }, restore: { kind: 'measured', n: 0 } } as const;
   const uuidOf = (n: number): string => `0f1e2d3c-4b5a-4968-8776-${String(n).padStart(12, '0')}`;
   // @promise OVD-S156
-  it.fails('a newly masked reply drops its work boundary even when it lands on another paragraph', async () => {
+  it('a newly masked reply drops its work boundary even when it lands on another paragraph', async () => {
     const secret = 'Zq7'.repeat(12);
     const db = openCoordDb(path.join(mkTmp('ccrc-chat-read-mask-'), '.ccrc', 'coord.db'));
     const masker = new SecretMasker({ db, token: () => BOX_TOKEN, log: () => {} });

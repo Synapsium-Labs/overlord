@@ -298,10 +298,15 @@ describe('POST /api/sessions/:id/report: a reply is recorded in the private stor
     try {
       expect(masker.ingestSecret('lane-a', SECRET)).toBe('masked');
       const { db } = await replyRig({ masker });
-      expect((await report(app!, body({ text: `the key is ${SECRET} for now` }))).statusCode).toBe(200);
+      const work = { answerAt: 10, toolCount: 1 };
+      expect((await report(app!, body({ text: `Checking\n\nthe key is ${SECRET} for now`, work }))).statusCode).toBe(200);
       const [row] = replyRows(db) as Array<{ text: string }>;
       expect(row!.text).not.toContain(SECRET);
       expect(row!.text).toContain('the key is');
+      expect(db.prepare('SELECT answerAt, toolCount FROM overlord_replies').get()).toMatchObject({ answerAt: null, toolCount: null });
+      expect((await report(app!, body({ entryUuid: '0f1e2d3c-4b5a-4968-8776-a5b4c3d2e1f1',
+        text: 'Checking\n\nReady', work }))).statusCode).toBe(200);
+      expect(db.prepare('SELECT answerAt, toolCount FROM overlord_replies ORDER BY id DESC LIMIT 1').get()).toMatchObject(work);
     } finally { mdb.close(); }
   });
 

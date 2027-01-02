@@ -232,3 +232,11 @@
 .tm-rail .tm-panel > .tm-toolbar button { color: var(--ink-secondary); font-weight: 400; }
 .tm-drawer .tm-panel > .tm-toolbar strong { display: none; }
 .tm-drawer .tm-panel > .tm-toolbar { justify-content: end; }
+.oc-work {
+  display: flex; align-items: center; gap: var(--sp-1); width: fit-content;
+  margin: 0 0 var(--sp-1) calc(-1 * var(--sp-2)); padding-inline: var(--sp-2);
+  border: 0; font-size: var(--fs-sm);
+}
+.oc-work svg { width: 1em; height: 1em; }
+.oc-work[aria-expanded="true"] svg { transform: rotate(90deg); }
+.oc-steps { padding-inline-start: 1rem; border-inline-start: 2px solid var(--edge-subtle); margin-block-end: .85rem; }

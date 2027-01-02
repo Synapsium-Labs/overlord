@@ -1027,7 +1027,7 @@ it('Keeps uncertain, failed and operator-facing calls inline before and after re
 // An offset is evidence of a boundary, never permission to hide authored text.
 // Exercise the disclosure with real tool rows in the same turn.
 // @promise OVD-S156
-it.fails('Verified work has one keyboard disclosure and keeps the answer and uncertain text visible', async () => {
+it('Verified work has one keyboard disclosure and keeps the answer and uncertain text visible', async () => {
   for (const skin of SKINS) for (const width of [390, 1440, 2560]) {
     const base = fixtureFor(3);
     const progress = String.fromCodePoint(128994) + ' Checking';

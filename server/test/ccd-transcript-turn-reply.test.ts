@@ -1158,7 +1158,7 @@ it('Rejects a fold on a truncated reply, incomplete tool chain or ambiguous open
 });
 
 // @promise OVD-S156
-it.fails('Reports a scalar boundary only for complete verified work before the final message', () => {
+it('Reports a scalar boundary only for complete verified work before the final message', () => {
   const evidence = [];
   for (const jq of jqBinaries()) {
     const rows = complete;

@@ -130,7 +130,9 @@ export function OverlordPlace({ stepUpDeps = NO_STEP_UP_DEPS }: { readonly stepU
           </ReportsPanel>
           <div className="ov-throne-chat" ref={chatRef}>
             <ThroneScope value={{ slugs, activity, context, ...fleet }}>
-              <ChatPart sessionId={state.kind === 'bound' ? state.sessionId : null} />
+              <ChatPart sessionId={state.kind === 'bound' ? state.sessionId : null}
+                term={state.kind === 'bound' && designation.state === 'answered'
+                  && designation.value?.bound?.sessionId === state.sessionId ? designation.value.term : null} />
             </ThroneScope>
           </div>
         </div>

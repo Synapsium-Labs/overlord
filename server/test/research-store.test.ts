@@ -47,7 +47,7 @@ const ok = <T>(r: { ok: true; value: T } | { ok: false; error: string; detail: s
 describe('migration 5: the research tables', () => {
   it('a fresh store has the four tables with their columns, and RESEARCH_TABLES is the migration\'s list', () => {
     const f = fixture();
-    expect((f.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(5);
+    expect((f.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(6);
     expect(columns(f, 'research_questions')).toEqual(['id', 'at', 'generation', 'opKey', 'mode', 'ask', 'fields', 'seeds', 'verdicts', 'state', 'cause', 'settledAt', 'fetches', 'searches']);
     expect(columns(f, 'research_pages')).toEqual(['id', 'questionId', 'at', 'url', 'host', 'status', 'reason', 'sha256', 'text', 'cut']);
     expect(columns(f, 'research_records')).toEqual(['id', 'questionId', 'at', 'attempt', 'record', 'verdict']);
@@ -57,16 +57,16 @@ describe('migration 5: the research tables', () => {
     expect(OPERATOR_MODEL_MIGRATIONS[4]).not.toMatch(/CHECK/);
   });
 
-  it('a store at schema 4 reaches 5 with its rows kept', () => {
+  it('a store at schema 4 reaches 6 with its rows kept', () => {
     const p = defaultOperatorModelDbPath(mkTmp('ccrc-research-store-old-'));
     const old = openOperatorModelDb(p);
-    old.exec(`DROP TABLE ${RESEARCH_TABLES.join('; DROP TABLE ')}; PRAGMA user_version = 4`);
+    old.exec(`ALTER TABLE overlord_replies DROP COLUMN answerAt; ALTER TABLE overlord_replies DROP COLUMN toolCount; DROP TABLE ${RESEARCH_TABLES.join('; DROP TABLE ')}; PRAGMA user_version = 4`);
     old.prepare('INSERT INTO read_ledger (at, door, caller, scope, count, outcome, generation, generationRead, turnState) VALUES (1, ?, ?, ?, 0, ?, 1, ?, ?)')
       .run('board', 'overlord', 'all', 'rows', 'measured', 'working');
     old.close();
     const db = openOperatorModelDb(p);
     opened.push(db);
-    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(5);
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(6);
     expect((db.prepare('SELECT count(*) AS c FROM read_ledger').get() as { c: number }).c).toBe(1);
     expect((db.prepare('SELECT count(*) AS c FROM research_questions').get() as { c: number }).c).toBe(0);
   });

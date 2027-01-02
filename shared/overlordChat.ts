@@ -13,6 +13,7 @@
 // file turns transcript text into one.
 import type { MessageState, OperatorMessageRow, OverlordReplyRow, SettledBy } from './operatorMessages.js';
 import { isMessageState, isSettledBy } from './operatorMessages.js';
+import { replyWork } from './replyWork.js';
 import { isReadinessWord, type ReadinessWord } from './overlord-readiness.js';
 import { readOverlordHistoryAnswer, type OverlordHistoryAnswer } from './overlordHistory.js';
 
@@ -183,7 +184,8 @@ function replyRowOf(v: unknown): OverlordReplyRow | null {
   if (inReplyTo !== null && !isPositive(inReplyTo)) return null;
   // The previous reply's key (review 4237 F3): a string, or absent (none, or a server below fix round 2). Any other value reads
   // absent, so the console falls back to the newest opening row, never a refusal of the row.
-  return { id, at, turnAt, term, entryUuid, text, cut, sha256, inReplyTo, offRecord,
+  const work = cut || !entryUuid ? undefined : replyWork(text, v['work']);
+  return { id, at, turnAt, term, entryUuid, text, cut, sha256, inReplyTo, offRecord, ...(work && { work }),
     ...(typeof previousEntryUuid === 'string' ? { previousEntryUuid } : {}) };
 }
 

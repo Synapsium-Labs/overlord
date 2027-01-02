@@ -180,7 +180,7 @@ describe('hookReportStore reads', () => {
 });
 
 // @promise OVD-S156
-it.fails('Ignores invalid or cut work metadata without dropping reply text', () => {
+it('Ignores invalid or cut work metadata without dropping reply text', () => {
   const text = String.fromCodePoint(128994) + ' Checking\n\nReady';
   const body = { kind: 'reply', at: 111, entryUuid: '0f1e2d3c-4b5a-4968-8776-a5b4c3d2e1f0', turnAt: 100, text, truncated: false, answers: [] };
   const work = { answerAt: 12, toolCount: 1 };
