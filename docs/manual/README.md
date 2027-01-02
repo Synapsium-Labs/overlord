@@ -1795,7 +1795,8 @@ exempt-but-authenticated GETs among them (`/api/runs`, `/api/runs/:id/items`,
 `/api/programmes/:slug/history`, `/api/sessions/:id/programme`, `/api/acts`, `/api/sessions/:id/work-state`, `/api/settings`
 (the settings document, read by the console's Edit as JSON page, and by the settings CLI once settings wave S6 adds it),
 `/api/kit/document` (the kit as one JSON document, read by the Kit page and by `overlord kit show`), and the
-one POST of the kind, `/api/testbox/tools-sync`) take a live session
+POSTs of the kind, `/api/testbox/tools-sync` and `/api/kit/document/plan`, the preview of an edited kit document, which
+writes nothing) take a live session
 cookie **or** the token, which is how a coordinator reads its own wave ledger from
 the fleet host), `POST /api/token/claim` (the box token's claim door, which
 authenticates by a single-use code the server issued over the agent link), the
@@ -4236,7 +4237,12 @@ until the store is seeded, **Apply the seed**, which starts it from what the acc
 seed, adding a package and trusting a source take the step-up.
 
 **Edit as JSON**, at the foot of the page, shows the whole kit as one JSON document: every source, package and layer, names
-and versions only, with **Copy**. For now it only reads; changing the kit by editing the document is in progress.
+and versions only, with **Copy**. Edit it in the text box below and choose **Preview** to see, in plain words, every package a layer
+gains or loses, every source that becomes trusted or stops being trusted, and every hook that joins a layer. **Confirm**
+applies it whole: if any line is refused, nothing is written. The same rules hold as on the rest of the page, and the
+document asks the step-up once when a layer gains a package or a source becomes trusted. It changes layers and trust only;
+installing a package from the document is in progress. If the kit changed after you copied it, the page says so, keeps your
+text and offers **Load the current kit**.
 **`overlord kit show`** prints the same document in a terminal on the fleet box. It writes nothing, and any session may run it.
 A value Overlord recognises as a secret is masked in both. With a server from before this, both say that the server is older.
 

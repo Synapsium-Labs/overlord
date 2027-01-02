@@ -69,9 +69,10 @@ import {
 /** THE KIT DOORS WHOSE CLAUDE.md PARAGRAPH IS OWED (Kit wave 23 PR B, D-10060). A rules file may not change in the pull request that builds
  *  the doors, and two cases below compare it with every door, so the doors land first. The rules pull request of slice `twg-staging` lands
  *  next, so an owed door may be named or not. SLICE 5's IMPLEMENTATION (`twg-after-staging`) REMOVES THE THREE STAGING DOORS: nothing else
- *  asks for them once the paragraph stands. The kit document's read (Kit W26) is owed the same way, by the rules pull request after slice
- *  `kit-document-read`, and leaves this row once CLAUDE.md names it. Every other door is held exactly, in both directions. */
-const KIT_PARAGRAPH_OWED: readonly string[] = ['POST /api/kit/twg/staging', 'GET /api/kit/twg/staging', 'POST /api/kit/twg/staging/cancel', 'GET /api/kit/document'];
+ *  asks for them once the paragraph stands. The kit document's three doors (Kit W26) are owed the same way, by the rules pull request
+ *  after slice `kit-document-apply`, and leave this row once CLAUDE.md names them. Every other door is held exactly, in both directions. */
+const KIT_PARAGRAPH_OWED: readonly string[] = ['POST /api/kit/twg/staging', 'GET /api/kit/twg/staging', 'POST /api/kit/twg/staging/cancel', 'GET /api/kit/document',
+  'POST /api/kit/document/plan', 'PUT /api/kit/document'];
 
 /** The Kit doors a passage names, against the registered ones: `unnamed` is registered, not owed and not in the passage; `unknown` is in the
  *  passage and not registered; `repeated` is in it more than once, an owed one too. */
@@ -2239,15 +2240,16 @@ describe('the kit surface: six session-only doors and one box-token read (Kit W1
     // So do the twg sign-in's doors (Kit wave 23), held to `kit/twgRoutes.ts` by theirs.
     const installDoors = registrationsIn(KIT_INSTALL_SRC).map((r) => r.key);
     const twgDoors = registrationsIn(KIT_TWG_SRC).map((r) => r.key);
-    // And the kit document's read (Kit W26), held to `kit/documentRoutes.ts` by `KIT_DOCUMENT_DOORS`' describe.
+    // And the kit document's doors (Kit W26), held to `kit/documentRoutes.ts` by `KIT_DOCUMENT_DOORS`' describe.
     const documentDoors = registrationsIn(KIT_DOCUMENT_SRC).map((r) => r.key);
     expect(kitDoorGaps(bullet, [...REGISTERED, ...oauthDoors, ...installDoors, ...twgDoors, ...documentDoors], KIT_PARAGRAPH_OWED))
       .toEqual({ unnamed: [], unknown: [], repeated: [] });
   });
 
-  it('the owed row holds the three staging doors and the document\'s read alone, each a registered door, and lets nothing else out of the comparison', () => {
+  it('the owed row holds the three staging doors and the document\'s three alone, each a registered door, and lets nothing else out of the comparison', () => {
     expect(KIT_PARAGRAPH_OWED, 'only the doors whose rules PR is ruled may be owed')
-      .toEqual(['POST /api/kit/twg/staging', 'GET /api/kit/twg/staging', 'POST /api/kit/twg/staging/cancel', 'GET /api/kit/document']);
+      .toEqual(['POST /api/kit/twg/staging', 'GET /api/kit/twg/staging', 'POST /api/kit/twg/staging/cancel', 'GET /api/kit/document',
+        'POST /api/kit/document/plan', 'PUT /api/kit/document']);
     const registered = [...registrationsIn(KIT_TWG_SRC), ...registrationsIn(KIT_DOCUMENT_SRC)].map((r) => r.key);
     const none = { unnamed: [], unknown: [], repeated: [] };
     const bare = 'the doors `GET /api/kit` and `POST /api/kit/seed`';
@@ -2277,7 +2279,8 @@ describe('the kit surface: six session-only doors and one box-token read (Kit W1
   });
 
   it('only the hand run\'s read consults the box token, in its own lane, and only it is EXEMPT (gate.ts, read as text)', () => {
-    // The kit document's read (Kit W26) takes a session or the box token in a file of its own: `KIT_DOCUMENT_DOORS` holds it below.
+    // The kit document's read and preview (Kit W26) take a session or the box token in a file of their own: `KIT_DOCUMENT_DOORS` holds
+    // that file's three doors below.
     expect(KIT_FILES, 'the kit document read moved: re-point DOCUMENT_FILE').toContain(DOCUMENT_FILE);
     for (const rel of KIT_FILES.filter((f) => f !== 'server/src/kit/routes.ts' && f !== GATEWAY_FILE && f !== DOCUMENT_FILE)) {
       const src = read(rel);
@@ -2309,29 +2312,36 @@ describe('the kit surface: six session-only doors and one box-token read (Kit W1
   });
 });
 
-// ── the kit document's read (Kit W26, slice kit-document-read) ──
+// ── the kit document's doors (Kit W26, slices kit-document-read and kit-document-apply) ──
 //
-// `server/src/kit/documentRoutes.ts` registers one door, `GET /api/kit/document`: the whole kit as one JSON document, read by the
-// Kit page's Edit as JSON with a session and by `ccrc kit show` through `ccrc-api` with the box token. It is the settings
-// read's shape (`GET /api/settings`): a dual-credential read IN EXEMPT that writes nothing, held to its file in both directions
-// here, and in neither the session-only coordination writes nor the lane totals.
-describe('the kit document read: one dual-credential read, outside the coordination counts (Kit W26)', () => {
-  const KIT_DOCUMENT_DOORS = ['GET /api/kit/document'];
+// `server/src/kit/documentRoutes.ts` registers three doors over the whole kit as one JSON document. `GET /api/kit/document` reads it and
+// `POST /api/kit/document/plan` previews an edited one: each is the settings read's shape (`GET /api/settings`), a session or the box
+// token, IN EXEMPT, writing nothing. `PUT /api/kit/document` applies one: the operator's, behind the account gate, with no box token and
+// no EXEMPT row. They are held to their file in both directions here, and are in neither the session-only coordination writes nor the
+// lane totals.
+describe('the kit document doors: two dual-credential reads and the operator\'s one write, outside the coordination counts (Kit W26)', () => {
+  const KIT_DOCUMENT_READS = ['GET /api/kit/document', 'POST /api/kit/document/plan'];
+  const KIT_DOCUMENT_WRITE = 'PUT /api/kit/document';
+  const KIT_DOCUMENT_DOORS = [...KIT_DOCUMENT_READS, KIT_DOCUMENT_WRITE];
   const pathOf = (k: string): string => k.slice(k.indexOf(' ') + 1);
 
-  it('kit/documentRoutes.ts registers exactly KIT_DOCUMENT_DOORS, each a read that consults the box token, in both directions', () => {
+  it('kit/documentRoutes.ts registers exactly KIT_DOCUMENT_DOORS, and only its two reads consult the box token, in both directions', () => {
     expect(registrationsIn(KIT_DOCUMENT_SRC).map((r) => r.key).sort(),
       'kit/documentRoutes.ts and KIT_DOCUMENT_DOORS disagree — a door was registered, or a name listed, on one side only')
       .toEqual([...KIT_DOCUMENT_DOORS].sort());
-    expect(lanesIn(KIT_DOCUMENT_SRC).sort(), 'the read stopped taking the box token, or a door was added without it')
-      .toEqual([...KIT_DOCUMENT_DOORS].sort());
-    for (const k of KIT_DOCUMENT_DOORS) {
-      expect(k, 'this slice opens no write').toMatch(/^GET /);
-      expect(GATE_SRC, `${k} is not EXEMPT — the CLI could not read it cookieless`).toContain(`  ['${k}',`);
-    }
+    expect(lanesIn(KIT_DOCUMENT_SRC).sort(), 'a read stopped taking the box token, or the write began to')
+      .toEqual([...KIT_DOCUMENT_READS].sort());
+    for (const k of KIT_DOCUMENT_READS) expect(GATE_SRC, `${k} is not EXEMPT — the CLI could not ask it cookieless`).toContain(`  ['${k}',`);
+    expect(GATE_SRC, `${KIT_DOCUMENT_WRITE} became EXEMPT`).not.toContain(`  ['${KIT_DOCUMENT_WRITE}',`);
   });
 
-  it('the read joins neither the session-only coordination writes nor the box-token lanes', () => {
+  it('only the write asks the account gate and reaches the store\'s writer, twice and once', () => {
+    for (const k of KIT_DOCUMENT_READS) expect(handlerBody(KIT_DOCUMENT_SRC, k), `${k} writes, or asks the operator's gate`).not.toMatch(/deps\.gate\(|applyKitDocument\(/);
+    const write = handlerBody(KIT_DOCUMENT_SRC, KIT_DOCUMENT_WRITE);
+    expect([write.match(/deps\.gate\(/g)?.length, write.match(/applyKitDocument\(/g)?.length]).toEqual([2, 1]);
+  });
+
+  it('the doors join neither the session-only coordination writes nor the box-token lanes', () => {
     for (const door of KIT_DOCUMENT_DOORS.map(pathOf)) {
       expect(SESSION_ONLY_ALL, `${door} was counted as a coordination write`).not.toContain(door);
       expect(ALL_LANES.map(pathOf), `${door} was counted as a box-token lane`).not.toContain(door);

@@ -34,7 +34,7 @@ import { systemTimePorts } from '../src/time/system.js';
 
 describe('a kit document the mask touched (strict expected failures until the implementation pull request)', () => {
   // @promise OVD-S284
-  it.fails('masked lines read as their stored rows: unchanged or edited elsewhere it applies, and a changed one is refused', async () => {
+  it('masked lines read as their stored rows: unchanged or edited elsewhere it applies, and a changed one is refused', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'ccrc-kit-masked-'));
     const apps: FastifyInstance[] = [];
     try {
@@ -144,7 +144,7 @@ describe('a kit document the mask touched (strict expected failures until the im
   }, 60_000);
 
   // @promise OVD-S284
-  it.fails('a source whose name the mask hides, and its package, read as stored: unchanged applies, and a distrust writes its row', async () => {
+  it('a source whose name the mask hides, and its package, read as stored: unchanged applies, and a distrust writes its row', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'ccrc-kit-masked-source-'));
     const apps: FastifyInstance[] = [];
     try {
@@ -220,7 +220,7 @@ describe('a kit document the mask touched (strict expected failures until the im
   }, 60_000);
 
   // @promise OVD-S285
-  it.fails('two packages one masked form makes alike match their rows in the read\'s order, and a changed twin is refused', async () => {
+  it('two packages one masked form makes alike match their rows in the read\'s order, and a changed twin is refused', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'ccrc-kit-twins-'));
     const apps: FastifyInstance[] = [];
     try {

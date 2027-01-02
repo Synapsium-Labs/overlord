@@ -653,6 +653,9 @@ export const KIT_DOOR_REFUSALS = {
   // A layer write (Kit W24, D-9905, D-9907): names a package recorded at a version that is not concrete, or, with a Live Kit launch
   // row composing the layer, adds a package the fleet box's package store does not stage (the body carries each gap).
   'version-not-concrete': 409, 'kit-store': 409,
+  // The kit document's doors (Kit W26): the store is not the one the document was read from, or the preview is not what the apply
+  // would do now. Its shape and a refused line answer the settings doors' `bad-document` and `has-refused`, reused.
+  'store-moved': 409, 'plan-moved': 409,
   // `GET /api/kit/route` (Kit W3 PR B): the store's state refuses the hand run's kit; the decider's own word rides `refusal`.
   'kit-refused': 409,
   'store-unavailable': 503, 'store-unreadable': 503, 'census-unreadable': 503, 'ccd-too-old': 503, 'fleet-unmeasured': 503,

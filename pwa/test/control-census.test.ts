@@ -644,6 +644,9 @@ const CONTROLS: Record<string, string> = {
     'TOKEN. Settings › Edit as JSON\'s document box (settings S1): `.edit-as-json-text` is `min-height: calc(var(--tap-min) * 3)`, '
     + 'three floors tall, and opens at 24 rows with its own resize handle. Since S2 it is edited in place: a thumb scrolls, selects '
     + 'and types in it.',
+  'kit/KitDocumentPanel.tsx <textarea> kit-document-text':
+    'TOKEN. The Kit page\'s Edit as JSON text box (Kit W26): `.kit-document-text` is `min-height: calc(var(--tap-min) * 4)`, four '
+    + 'floors tall, and opens at 16 rows with its own resize handle: a thumb scrolls, selects and types in it.',
   'docs/DocsTreeView.tsx <a> (computed)':
     'SELECTOR .docs-action, .docs-hint-link, .docs-owner-link. `DocsPageLink`, the in-app <a> every Docs view navigates through, takes its class from '
     + 'the call site: each standalone use passes one whose rule carries the floor (`.docs-crumb`, `.docs-action`, '

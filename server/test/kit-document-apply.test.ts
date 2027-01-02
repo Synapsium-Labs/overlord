@@ -46,7 +46,7 @@ import { systemTimePorts } from '../src/time/system.js';
 
 describe('the kit document, previewed and applied (strict expected failures until the implementation pull request)', () => {
   // @promise OVD-S280
-  it.fails('a narrowing is previewed, asks no step-up, and is written as its layer and its trust with their own events alone', async () => {
+  it('a narrowing is previewed, asks no step-up, and is written as its layer and its trust with their own events alone', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'ccrc-kit-put-narrow-'));
     const apps: FastifyInstance[] = [];
     try {
@@ -173,7 +173,7 @@ describe('the kit document, previewed and applied (strict expected failures unti
   }, 60_000);
 
   // @promise OVD-S280
-  it.fails('the preview writes nothing and answers while sign-in is dark, and armed to a session or the box token alone', async () => {
+  it('the preview writes nothing and answers while sign-in is dark, and armed to a session or the box token alone', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'ccrc-kit-put-preview-'));
     const apps: FastifyInstance[] = [];
     try {
@@ -239,7 +239,7 @@ describe('the kit document, previewed and applied (strict expected failures unti
   }, 60_000);
 
   // @promise OVD-S280
-  it.fails('a write that fails in the middle leaves no part of the document: layers and trust are one transaction', async () => {
+  it('a write that fails in the middle leaves no part of the document: layers and trust are one transaction', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'ccrc-kit-put-whole-'));
     const apps: FastifyInstance[] = [];
     const warn = console.warn;
@@ -292,7 +292,7 @@ describe('the kit document, previewed and applied (strict expected failures unti
   }, 60_000);
 
   // @promise OVD-S281
-  it.fails('a document that widens twice asks the step-up once, before anything is written, and is then written whole', async () => {
+  it('a document that widens twice asks the step-up once, before anything is written, and is then written whole', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'ccrc-kit-put-widen-'));
     const apps: FastifyInstance[] = [];
     try {
@@ -403,7 +403,7 @@ describe('the kit document, previewed and applied (strict expected failures unti
   }, 60_000);
 
   // @promise OVD-S282
-  it.fails('a store that has moved is refused store-moved with the current digest, also when it moves before the writer begins', async () => {
+  it('a store that has moved is refused store-moved with the current digest, also when it moves before the writer begins', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'ccrc-kit-put-moved-'));
     const apps: FastifyInstance[] = [];
     try {
@@ -486,7 +486,7 @@ describe('the kit document, previewed and applied (strict expected failures unti
   }, 60_000);
 
   // @promise OVD-S282
-  it.fails('a live fact that has moved since the preview is refused plan-moved with the new preview, and nothing is written', async () => {
+  it('a live fact that has moved since the preview is refused plan-moved with the new preview, and nothing is written', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'ccrc-kit-put-facts-'));
     const apps: FastifyInstance[] = [];
     try {

@@ -66,18 +66,65 @@ export interface KitDocumentProblem {
   readonly path: string;
   readonly word: KitDocumentWord;
 }
+/** A refused text names at most `KIT_DOCUMENT_MAX_PROBLEMS` of its problems, the first in the reader's order; `total` is how many it
+ *  found, and is absent when it named them all. */
 export type KitDocumentRead =
   | { readonly ok: true; readonly document: KitDocument }
-  | { readonly ok: false; readonly problems: readonly KitDocumentProblem[] };
+  | { readonly ok: false; readonly problems: readonly KitDocumentProblem[]; readonly total?: number };
+/** The most problems one answer names (a text under the size limit can hold 240,000), and the longest path it names one by: a path
+ *  holds the text's own keys, and one long key would otherwise be repeated by every problem under it. */
+export const KIT_DOCUMENT_MAX_PROBLEMS = 100;
+export const KIT_DOCUMENT_MAX_PATH_CHARS = 200;
+
+// ── The preview (slice kit-document-apply; the spec's §5, Table 4): what `planKitDocument` answers and the console draws ──
+
+/** What a preview line is about. `installed` is slice 3's: no line of it is written yet. */
+export type KitDocumentGroup = 'added' | 'removed' | 'trusted' | 'distrusted' | 'hook' | 'installed' | 'kept' | 'refused';
+const KIT_DOCUMENT_GROUP_MAP: Record<KitDocumentGroup, true> = {
+  added: true, removed: true, trusted: true, distrusted: true, hook: true, installed: true, kept: true, refused: true,
+};
+export const KIT_DOCUMENT_GROUPS: readonly KitDocumentGroup[] = Object.keys(KIT_DOCUMENT_GROUP_MAP) as KitDocumentGroup[];
+/** Why a line is refused, or why a kept layer would be: the layer door's own words, and the document's own for its lines. */
+export type KitDocumentLineWord =
+  | 'package-missing' | 'source-missing' | 'unknown-source' | 'package-differs' | 'source-differs' | 'install-unavailable'
+  | 'seed-first' | 'unknown-package' | 'version-not-concrete' | 'overlord-hook' | 'kit-store' | 'store-unmeasured' | 'store-unreadable';
+const KIT_DOCUMENT_LINE_WORD_MAP: Record<KitDocumentLineWord, true> = {
+  'package-missing': true, 'source-missing': true, 'unknown-source': true, 'package-differs': true, 'source-differs': true, 'install-unavailable': true,
+  'seed-first': true, 'unknown-package': true, 'version-not-concrete': true, 'overlord-hook': true, 'kit-store': true, 'store-unmeasured': true, 'store-unreadable': true,
+};
+export const KIT_DOCUMENT_LINE_WORDS: readonly KitDocumentLineWord[] = Object.keys(KIT_DOCUMENT_LINE_WORD_MAP) as KitDocumentLineWord[];
+/** One line of a preview. `path` is the document's own line, or its section for a stored line the document leaves out; `names` are the
+ *  packages, or the source, it is about, sorted; `word` is null but on a `kept` or `refused` line; `text` is the plain words. */
+export interface KitDocumentLine {
+  readonly group: KitDocumentGroup;
+  readonly path: string;
+  readonly names: readonly string[];
+  readonly word: KitDocumentLineWord | null;
+  readonly text: string;
+}
+export interface KitDocumentPlan {
+  /** Names this preview: the apply refuses `plan-moved` when what it would do is no longer what was shown. */
+  readonly planHash: string;
+  /** Whether the apply asks for the step-up. */
+  readonly stepUp: boolean;
+  readonly lines: readonly KitDocumentLine[];
+}
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isText = (v: unknown): v is string => typeof v === 'string';
 
-/** Collects the problems of one text, each under its path. */
+const problemOf = (path: string, word: KitDocumentWord): KitDocumentProblem =>
+  ({ path: path.length > KIT_DOCUMENT_MAX_PATH_CHARS ? `${path.slice(0, KIT_DOCUMENT_MAX_PATH_CHARS)}…` : path, word });
+
+/** Collects the problems of one text, each under its path: the first `KIT_DOCUMENT_MAX_PROBLEMS` by name, the rest by count. */
 class Problems {
   readonly list: KitDocumentProblem[] = [];
-  add(path: string, word: KitDocumentWord): void { this.list.push({ path, word }); }
+  total = 0;
+  add(path: string, word: KitDocumentWord): void {
+    this.total++;
+    if (this.list.length < KIT_DOCUMENT_MAX_PROBLEMS) this.list.push(problemOf(path, word));
+  }
 
   /** The object at `path` holds exactly these keys: each absent one and each other one is its own problem. */
   keys(at: string, o: Obj, wanted: readonly string[]): void {
@@ -157,15 +204,53 @@ function readLayers(p: Problems, v: unknown): void {
   }
 }
 
-const refuse = (path: string, word: KitDocumentWord): KitDocumentRead => ({ ok: false, problems: [{ path, word }] });
+const refuse = (path: string, word: KitDocumentWord): KitDocumentRead => ({ ok: false, problems: [problemOf(path, word)] });
 
-/** The reader of a text a person gives (pasted or staged): its size is asked first, in bytes, before anything is parsed, and the
- *  parsed value is judged by `judgeKitDocument`. */
+/** A JSON text's strings and its structure, in order; a number or a literal matters to nothing here and is skipped. One pass, whatever the
+ *  text holds: a pattern that looks for a string from every quote may read the rest of the text once for each. */
+function* jsonTokensOf(text: string): Generator<string> {
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charAt(i);
+    if (c === '"') {
+      const from = i;
+      for (i++; i < text.length && text.charAt(i) !== '"'; i++) if (text.charAt(i) === '\\') i++;
+      yield text.slice(from, i + 1);
+    } else if ('{}[],'.includes(c)) yield c;
+  }
+}
+
+/** The path of the first key an object of the text writes twice, or null. `JSON.parse` keeps the last copy and drops the others
+ *  silently, so a layer written twice would lose the operator's first list without a word. Only asked of a text that parsed. */
+function repeatedKeyOf(text: string): string | null {
+  /** One open value: its path, its keys so far (null for a list), and the key or index of the member being read. */
+  const open: { readonly at: string; readonly keys: Set<string> | null; key: string | null; n: number }[] = [];
+  for (const token of jsonTokensOf(text)) {
+    const top = open[open.length - 1];
+    const under = (k: string): string => (top === undefined || top.at === '' ? k : `${top.at}.${k}`);
+    if (token === '{' || token === '[') {
+      const at = top === undefined ? '' : under(top.keys === null ? String(top.n) : top.key ?? '');
+      open.push({ at, keys: token === '{' ? new Set() : null, key: null, n: 0 });
+    } else if (token === '}' || token === ']') open.pop();
+    else if (token === ',') { if (top !== undefined) { top.n++; top.key = null; } }
+    else if (top !== undefined && top.keys !== null && top.key === null) {
+      const key = JSON.parse(token) as string;
+      if (top.keys.has(key)) return under(key);
+      top.keys.add(key);
+      top.key = key;
+    }
+  }
+  return null;
+}
+
+/** The reader of a text a person gives (pasted or staged): its size is asked first, in bytes, before anything is parsed; then a key
+ *  written twice, which is refused alone, since which copy was meant is not known; then the parsed value is judged by
+ *  `judgeKitDocument`. */
 export function readKitDocument(text: string): KitDocumentRead {
   if (utf8Bytes(text) > KIT_DOCUMENT_MAX_BYTES) return refuse('', 'too-large');
   let doc: unknown;
   try { doc = JSON.parse(text); } catch { return refuse('', 'bad-document'); }
-  return judgeKitDocument(doc);
+  const repeated = repeatedKeyOf(text);
+  return repeated === null ? judgeKitDocument(doc) : refuse(repeated, 'bad-document');
 }
 
 /** THE ONE JUDGE of a parsed kit document, on every side: the document as it was given, or every problem with its path and its
@@ -180,5 +265,6 @@ export function judgeKitDocument(doc: unknown): KitDocumentRead {
   if (Object.hasOwn(doc, 'sources')) readLines(p, 'sources', doc['sources'], (at, o) => readSource(p, at, o));
   if (Object.hasOwn(doc, 'packages')) readLines(p, 'packages', doc['packages'], (at, o) => readPackage(p, at, o));
   if (Object.hasOwn(doc, 'layers')) readLayers(p, doc['layers']);
-  return p.list.length === 0 ? { ok: true, document: doc as unknown as KitDocument } : { ok: false, problems: p.list };
+  if (p.list.length === 0) return { ok: true, document: doc as unknown as KitDocument };
+  return { ok: false, problems: p.list, ...(p.total === p.list.length ? {} : { total: p.total }) };
 }

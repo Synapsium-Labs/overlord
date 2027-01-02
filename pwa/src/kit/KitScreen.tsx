@@ -570,7 +570,7 @@ export function KitScreen({ stepUpDeps = NO_STEP_UP_DEPS }: { readonly stepUpDep
         )}
         {/* Kit W26: the whole kit as one JSON document. It reads nothing until it is opened. */}
         <Section level={2} title={DW.title} purpose={DW.purpose} data-kit-document>
-          <KitDocumentPanel />
+          <KitDocumentPanel ctx={ctx} onApplied={() => { void afterWrite(true); }} />
         </Section>
       </div>
     </PageScaffold>

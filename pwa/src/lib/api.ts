@@ -29,7 +29,7 @@ import {
 } from '../../../shared/kit';
 import { KIT_NO_ANSWER, readKitDrift, readKitSeed, readKitServices, readKitStore } from '../kit/kitWords';
 import { readKitInstalls } from '../kit/kitInstallWords';
-import { readKitDocumentAnswer } from '../kit/kitDocumentWords';
+import { PREVIEW_NO_ANSWER, readKitDocumentAnswer, readPreviewAnswer } from '../kit/kitDocumentWords';
 import { readKitTwgStaging } from '../kit/kitTwgStagingWords';
 import { readKitTwgFlow } from '../kit/kitTwgWords';
 import type { TwgStagingStart } from '../../../shared/twgStaging';
@@ -508,6 +508,11 @@ export function createApi(fetchImpl: typeof fetch = (...args) => fetch(...args))
      *  reads. A drift or preview read runs a census on the fleet box, so the screen asks for each once. */
     kitStore: () => readAnswer('/api/kit', undefined, readKitStore, KIT_NO_ANSWER),
     kitDocument: () => readAnswer('/api/kit/document', undefined, readKitDocumentAnswer, KIT_NO_ANSWER),
+    /** The document's preview and its apply (Kit W26). The preview writes nothing, so its every answer is read, and only no answer is
+     *  `PREVIEW_NO_ANSWER`. The apply rejects with its `ApiError`, as the other kit writes do, which `applyRefusalOf` reads. */
+    planKitDocument: (text: string) => readAnswer('/api/kit/document/plan', jsonInit({ text }), (status, body) => readPreviewAnswer(status, body, text), PREVIEW_NO_ANSWER),
+    applyKitDocument: async (text: string, planHash: string) =>
+      (await request('/api/kit/document', { ...jsonInit({ text, planHash }), method: 'PUT' })).json().catch(() => 'unreadable') as Promise<unknown>,
     kitDrift: () => readAnswer('/api/kit/drift', undefined, readKitDrift, KIT_NO_ANSWER),
     kitSeedPreview: () => readAnswer('/api/kit/seed', undefined, readKitSeed, KIT_NO_ANSWER),
     applyKitSeed: (expect: SeedExpectation) => postJsonOr<unknown>('/api/kit/seed', 'unreadable', { expect }),
