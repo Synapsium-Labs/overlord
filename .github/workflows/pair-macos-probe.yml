@@ -74,13 +74,22 @@ jobs:
                   if proc.poll() is not None:
                       errors.seek(0)
                       msg = errors.read()
+                      stage = f"master startup at {length} bytes with status {proc.returncode}"
                       require(proc.returncode == 255 and b"unix_listener" in msg and
                               b"too long" in msg and not sock.exists())
                       return False
-                  stage = f"master verification at {length} bytes"
-                  run(*ssh, "-O", "check", "127.0.0.1")
+                  stage = f"master check at {length} bytes"
+                  check = run(*ssh, "-O", "check", "127.0.0.1")
+                  stage = f"master identity at {length} bytes"
+                  require(f"pid={proc.pid})".encode() in check.stderr)
+                  stage = f"master exit request at {length} bytes"
                   run(*ssh, "-O", "exit", "127.0.0.1")
-                  require(proc.wait(timeout=5) == 0 and not sock.exists())
+                  # The control client must acknowledge exit. The foreground
+                  # -N process has no remote command status to report.
+                  stage = f"master shutdown at {length} bytes"
+                  status = proc.wait(timeout=5)
+                  stage = f"master shutdown at {length} bytes with status {status}"
+                  require(status in (0, 255) and not os.path.lexists(sock))
                   return True
 
           def measure(root, sockets):
@@ -142,10 +151,12 @@ jobs:
                   with tempfile.TemporaryDirectory(dir="/private/tmp", prefix="p") as folder:
                       limit, actual_length = measure(Path(keys), Path(folder))
               stage = "report"
-              with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
-                  print(f"macOS {platform.mac_ver()[0]} arm64, {version}. "
+              report = (f"macOS {platform.mac_ver()[0]} arm64, {version}. "
                         f"Longest verified master path {limit} bytes. "
                         f"First unix_listener path too long error at {limit+1} bytes. "
-                        f"System home expansion {actual_length} bytes.", file=out)
+                        f"System home expansion {actual_length} bytes.")
+              print(report)
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+                  print(report, file=out)
           except Exception as error:
               raise SystemExit(f"No measurement. Failed at {stage} ({type(error).__name__}).") from None
