@@ -2,7 +2,7 @@
 capability: kit-document
 exposure: external
 ---
-**Read the kit as one document**
+**Read and change the kit as one document**
 
 The kit document is the whole kit store as one JSON text: every source with whether you trust it, every package with its source and version, and the packages each role and each project adds. It holds names and versions only, never a command, a credential or a path on a machine.
 
@@ -13,6 +13,20 @@ The kit document is the whole kit store as one JSON text: every source with whet
 3. Choose **Copy** to copy the text. If the browser refuses, select the text and copy it by hand.
 
 Choose **Read the document again** after changing the kit elsewhere on the page.
+
+**Change the kit**
+
+1. Edit the document in the text box. You may change what each role and each project adds, and which sources you trust. Every stored source and package must keep its line as it is.
+2. Choose **Preview**. Nothing is changed yet. The page lists, in plain words, what each layer gains and loses, which sources become trusted or stop being trusted, and every hook that joins a layer.
+3. Choose **Confirm** once. The whole document is applied, or none of it. If a layer gains a package or a source becomes trusted, you are first asked to confirm it's you, once for the whole document; then choose **Confirm** again.
+
+- A refused line says why. Nothing can be applied until every refused line is changed.
+- **Kept as is** names a layer you did not change that holds a package today's rules would refuse. It does not stop your other changes.
+- If the kit changed after the document was read, nothing is applied and your text stays. Choose **Load the current kit** to see the kit as it stands beside your text, then make your change in that one.
+- If what the document would do changed after the preview, the new preview is shown for you to confirm.
+- A masked value may stay as it is on its own line. To add a masked package to another layer, write its name in full.
+- A text over 256 KiB cannot be previewed. A kit that large can still be read and copied.
+- Changing the kit needs sign-in to be on. Installing a package from the document is not available yet.
 
 **In a terminal**
 
