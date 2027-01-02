@@ -235,3 +235,32 @@ it('GET answers a hold written before the record with its date and no recorded c
   const upgraded = new CoordStore(openCoordDb(file));
   try { expect(upgraded.standingHolds()).toEqual(older); } finally { upgraded.db.close(); }
 });
+
+// Explain a failed Overlord start, slice `hold-recheck` (issue #5570): the re-check is the operator's read, beside the holds read.
+// @promise OVD-S161
+it.fails('with sign-in armed the re-check is refused without a session, the box token opens nothing, and a signed-in operator is answered', async () => {
+  const url = `${URL}/recheck`;
+  const { app: a, coord } = await server(true);
+  coord.holdAccount({ lane: 'lane-a', startId: 4, at: NOW });
+  const tokened = { 'x-ccrc-mail-token': ID_GATE_TOKEN };
+  for (const headers of [{}, tokened]) {
+    const res = await a.inject({ method: 'GET', url, headers });
+    expect(refused(res)).toEqual([401, 'unauthenticated']);
+    expect(res.body).not.toContain('lane-a');
+  }
+  const login = await a.inject({ method: 'POST', url: '/api/auth/login', payload: { passphrase: PASS } });
+  const line = [login.headers['set-cookie']].flat()[0]!;
+  const cookie = line.slice(0, line.indexOf(';'));
+  const answered = { ok: true, holds: [{ lane: 'lane-a', startId: 4, heldAt: NOW, answer: 'cannot-tell', why: 'no-report', build: null }] };
+  // The session is what answers: a box token beside it, right or wrong, changes nothing.
+  for (const headers of [{ cookie }, { cookie, ...tokened }, { cookie, 'x-ccrc-mail-token': 'not-the-token' }]) {
+    const res = await a.inject({ method: 'GET', url, headers });
+    expect([res.statusCode, res.json()]).toMatchObject([200, answered]);
+  }
+  await a.close();
+  // With sign-in off, the shipped default, it answers as the holds read does.
+  const dark = await server(false);
+  dark.coord.holdAccount({ lane: 'lane-a', startId: 4, at: NOW });
+  const res = await dark.app.inject({ method: 'GET', url });
+  expect([res.statusCode, res.json()]).toMatchObject([200, answered]);
+});
