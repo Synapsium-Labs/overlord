@@ -41,6 +41,13 @@
   background: var(--bg-surface); color: var(--ink-primary);
 }
 
+/* The kit as one JSON document (Kit W26): it scrolls inside its own box, so the page never scrolls sideways. */
+.kit-document {
+  margin: 0; padding: var(--sp-2); min-width: 0; max-width: 100%; max-height: 60vh; overflow: auto; box-sizing: border-box;
+  border: 1px solid var(--edge-subtle); border-radius: var(--r-md); font-family: var(--family-mono); font-size: var(--fs-meta);
+  background: var(--bg-surface); color: var(--ink-primary);
+}
+
 /* M1: the chip's button never wraps its label; the name beside it is the part that wraps. */
 .kit-chip > span { min-width: 0; }
 .kit-chip > button { white-space: nowrap; flex: none; }

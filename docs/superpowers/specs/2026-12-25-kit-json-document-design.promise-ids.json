@@ -1,5 +1,5 @@
 {
-  "base": "45e32cbd09d7256d58c775c91ea84dff84165d14",
+  "base": "be163dadf4bec05c16e3caca3bfb6fcedcc0e67e",
   "format": "promise-ids@0.11.0",
   "ids": [
     {
@@ -11,6 +11,21 @@
       "capability": "kit-document",
       "id": "KDOC-2",
       "tbd": "TBD-kit-show"
+    },
+    {
+      "capability": "kit-document",
+      "id": "KDOC-3",
+      "tbd": "TBD-kit-apply"
+    },
+    {
+      "capability": "kit-document",
+      "id": "KDOC-4",
+      "tbd": "TBD-kit-refuse"
+    },
+    {
+      "capability": "kit-document",
+      "id": "KDOC-5",
+      "tbd": "TBD-kit-masked"
     }
   ],
   "item": null,
@@ -26,6 +41,30 @@
     {
       "id": "OVD-S231",
       "tbd": "TBD-show"
+    },
+    {
+      "id": "OVD-S280",
+      "tbd": "TBD-narrow"
+    },
+    {
+      "id": "OVD-S281",
+      "tbd": "TBD-widen"
+    },
+    {
+      "id": "OVD-S282",
+      "tbd": "TBD-stale"
+    },
+    {
+      "id": "OVD-S283",
+      "tbd": "TBD-refusals"
+    },
+    {
+      "id": "OVD-S284",
+      "tbd": "TBD-masked"
+    },
+    {
+      "id": "OVD-S285",
+      "tbd": "TBD-masked-twins"
     }
   ],
   "spec": "docs/superpowers/specs/2026-12-25-kit-json-document-design.md"
