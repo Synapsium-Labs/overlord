@@ -307,6 +307,11 @@ const REGISTERED_BLOCKS: Record<string, string> = {
     + 'role and drift lists head a row with an account, a project and a role, and a package with a source and a version. They '
     + 'share the row class that lays a head out (`.kit-item-head`) and the span classes, and nothing else: each head says '
     + 'different facts from a different record, so one component would take a record per case.',
+  'div.kit-actions(Button,Button)':
+    'DIFFERENT DOORS, one row. The Kit page\'s install part offers Install and Not now on a checked package; its Edit as JSON '
+    + 'panel (Kit W26) offers Preview and, only over a changed text, Replace my text with the kit shown, and under a preview '
+    + 'Confirm or Load the current kit, each with its own rule for when it is shown or off. `Button` and the `.kit-actions` row '
+    + 'are shared already; a component taking two labels, two handlers and two rules would be the row with six more names.',
   'div.kit-actions(Button,Button,Button,Button)':
     'DIFFERENT ACTS, one row: a remote service\'s card (`KitScreen`) offers two ways to sign in, then Check again and Sign out '
     + 'once it is signed up, and the server\'s own Atlassian CLI card (`KitTwgPart`) offers one sign-in, Check, Sign out and '
