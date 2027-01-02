@@ -2864,7 +2864,7 @@ MODELS_SUBAGENT_CLASSES="haiku sonnet"
 usage() {
   _ccrc_ask_names   # the models and codex paragraphs name the proved command; a verb that asked first keeps its answer
   cat <<EOF
-usage: $PROG {doctor|status|adopt|wrappers|account|memory|models|codex|install|update|rollback|versions|channel|rollout|uninstall|backup|coordination-snapshot|settings|logs|passwd|auth|expose|token|pair|restamp|version|watchdog|history|test|testbox-admin|quiz-record|run|setup|sizing}
+usage: $PROG {doctor|status|adopt|wrappers|account|memory|models|codex|install|update|rollback|versions|channel|rollout|uninstall|backup|coordination-snapshot|settings|logs|passwd|auth|expose|token|pair|restamp|version|watchdog|history|test|testbox-admin|quiz-record|run|kit|setup|sizing}
 
 The lifecycle CLI for a Claude Code fleet box — installs, updates and
 diagnoses a box, as a sibling to ccd (which drives sessions once one is
@@ -7953,6 +7953,42 @@ cmd_run() {
     _ccrc_die "run: the kit was refused: $why; nothing was launched"
   fi
   exec "$HOME/.local/bin/ccd" kit-run --kit "$route" --wrapper "$wrapper" --workdir "$PWD"
+}
+
+# ── cmd_kit — the kit as one JSON document (Kit W26, slice kit-document-read) ──
+# `ccrc kit show` prints the document the console's Edit as JSON shows (`GET /api/kit/document`, read through `ccrc-api kit show`,
+# which holds the box token). It only reads: no guard, open to every session. ccrc-api exits 0 on any answer, so the answer is judged
+# here: only `ok:true` with a document is printed, and anything else ends 1 with the reason on stderr and nothing on stdout. A server
+# from before the document has no such door: dark it answers `not-found`; armed, its session gate answers `unauthenticated` with no
+# `detail`, which the door's own refusal always carries. A ccrc-api from before it answers `unknown-verb`.
+cmd_kit() {
+  local sub="${1:-}" api="$HOME/.local/bin/ccrc-api" out="" why="" old
+  [ $# -eq 0 ] || shift
+  case "$sub" in
+    show) ;;
+    -h|--help) usage; exit 0 ;;
+    '') echo "$PROG: kit: missing subcommand (show)" >&2; usage >&2; exit 2 ;;
+    *) _ccrc_usage_die "$sub" ;;
+  esac
+  [ $# -eq 0 ] || _ccrc_usage_die "$1"
+  [ -x "$api" ] || _ccrc_die "kit show: $api is not on this box (a server-role box installs none), so the kit cannot be read here"
+  command -v jq >/dev/null 2>&1 || _ccrc_die "kit show: jq is not installed"
+  out="$("$api" kit show 2>/dev/null)" || true
+  if jq -e 'type == "object" and .ok == true and (.document | type == "object")' <<< "$out" >/dev/null 2>&1; then
+    jq .document <<< "$out"
+    exit $?
+  fi
+  old='select(type == "object" and .ok != true) | if .error == "not-found" or (.error == "Not Found" and .statusCode == 404) or (.error == "unauthenticated" and .detail == null) then "server" elif .error == "unknown-verb" then "client" else empty end'
+  case "$(jq -r "$old" <<< "$out" 2>/dev/null)" in
+    server) _ccrc_die "kit show: the server is older than this command and has no kit document, so the kit was not read; update the server" ;;
+    client) _ccrc_die "kit show: $api is older than this command and cannot ask for the kit document, so the kit was not read; update this box" ;;
+  esac
+  why="$(jq -r 'select(type == "object" and .ok == false) | [.error, .detail] | map(select(type == "string")) | join(": ")' <<< "$out" 2>/dev/null)"
+  case "$why" in
+    transport*) _ccrc_die "kit show: the server could not be reached, so the kit was not read ($(_set_text "$why"))" ;;
+    '') _ccrc_die "kit show: the server's answer could not be read, so no kit is shown" ;;
+  esac
+  _ccrc_die "kit show: the read was refused: $(_set_text "$why")"
 }
 
 cmd_auth() {
@@ -33566,7 +33602,9 @@ _usage_quiz_paragraph() {
   printf '\n%s' \
     '  quiz-record  record a replay quiz run, by hand outside any session or pane:' \
     '            ccrc quiz-record --report <file> --sha <64 hex>. The run is' \
-    '            pending until you confirm it on the Shadow lanes card'
+    '            pending until you confirm it on the Shadow lanes card' \
+    '  kit       "ccrc kit show" prints the kit as one JSON document, the one' \
+    "            the console's Kit page shows. It only reads"
 }
 
 # Guard so the script can be `source`d (the way server/test/ccd-clip.test.ts:32
@@ -33636,6 +33674,7 @@ case "$VERB" in
   passwd)  cmd_passwd "$@" ;;
   auth)    cmd_auth "$@" ;;
   run)     cmd_run "$@" ;;
+  kit)     cmd_kit "$@" ;;
   expose)  cmd_expose "$@" ;;
   token)   cmd_token "$@" ;;
   pair)    cmd_pair "$@" ;;
