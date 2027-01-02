@@ -710,9 +710,10 @@ const CLEAR_OWN_POLL_MS = 50;
  */
 const CLEAR_BUDGET_MS = 3000;
 /**
- * The same ceiling where the text is proven our own. Twenty rows are 39 presses, each after a look: about 4 s at 50 ms a look, which
- * `CLEAR_BUDGET_MS` cuts off after 15 rows, with the rest of our text in the box and a person's draft still in the stash. Looks slower
- * than about 100 ms end a clear of twenty rows before its last one.
+ * The same ceiling where the text is proven our own. In the fleet's 50-row pane that is at most nineteen rows: a box at its row limit,
+ * twenty there, can hide a row, so it is never proven ours and gets no key (`holdsWhole`). Our text stays in it, the draft in the stash,
+ * and one warn line says where. Nineteen rows are 37 presses, each after a look: 3.6 s at 50 ms a look, which `CLEAR_BUDGET_MS` cuts off
+ * after 15 rows, with the rest in the box and the draft still in the stash. Looks slower than about 115 ms end it before its last row.
  */
 const CLEAR_OWN_BUDGET_MS = 6000;
 /**

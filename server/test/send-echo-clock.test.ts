@@ -257,10 +257,10 @@ describe('with every capture failing after 10 s the proof ends within base\'s bo
 // the watch's polls for 3 consecutive failures at 200 ms per capture, or 2 at 400 ms.
 describe('a link blip does not cut the post-Enter watch (D-6366)', () => {
   /** Captures after the first Enter fail at the k values in `failAt` and show no box at those in `absentAt` (k from 1);
-   *  the box keeps our text, so every Enter is ignored. Answers the captures taken between the first Enter and the
-   *  retry Enter: the first watch's polls. A watch that ends blind gets no retry Enter (#6005): there it is every capture
-   *  after the Enter less the final read's two. */
-  async function firstWatchPolls(failAt: ReadonlySet<number>, captureMs = 200, absentAt: ReadonlySet<number> = new Set()): Promise<number> {
+   *  the box keeps our text, so every Enter is ignored. Each case says how many Enters it expects: two, or one where the
+   *  watch ends blind, which gets no retry Enter (#6005). Answers the first watch's polls: the captures taken between the two
+   *  Enters, or with one Enter every capture after it less the final read's two. */
+  async function firstWatchPolls(expected: 1 | 2, failAt: ReadonlySet<number>, captureMs = 200, absentAt: ReadonlySet<number> = new Set()): Promise<number> {
     let t = 0;
     let typed = false;
     let enters = 0;
@@ -286,34 +286,35 @@ describe('a link blip does not cut the post-Enter watch (D-6366)', () => {
     const d = { tmux: new Tmux(run), queue: new KeyedQueue(), sleep: async (ms: number) => { t += ms; }, now: () => t };
     const res = await sendPrompt(d, 'x', 'hello from the lane');
     expect(res).toMatchObject({ ok: false, error: 'enter-ignored' });
-    return atRetry === -1 ? k - 2 : atRetry;
+    expect(enters).toBe(expected);
+    return expected === 1 ? k - 2 : atRetry;
   }
   const run = (from: number, n: number): Set<number> => new Set(Array.from({ length: n }, (_, i) => from + i));
 
   it('a link blip at 200 ms per capture still gets the watch\'s remaining polls', async () => {
-    expect(await firstWatchPolls(new Set([4]))).toBe(SUBMIT_TRIES);
+    expect(await firstWatchPolls(2, new Set([4]))).toBe(SUBMIT_TRIES);
   });
 
   it('two blips apart each get their own deadline: the first one\'s run ended at the capture between', async () => {
-    expect(await firstWatchPolls(new Set([2, 7]))).toBe(SUBMIT_TRIES);
+    expect(await firstWatchPolls(2, new Set([2, 7]))).toBe(SUBMIT_TRIES);
   });
 
   it('at 200 ms per capture a blind run of 3 consecutive failed captures keeps all the watch\'s polls', async () => {
-    expect(await firstWatchPolls(run(2, 3))).toBe(SUBMIT_TRIES);
+    expect(await firstWatchPolls(2, run(2, 3))).toBe(SUBMIT_TRIES);
   });
 
   it('at 200 ms per capture a blind run of 4 consecutive failed captures ends the watch at the fourth', async () => {
-    expect(await firstWatchPolls(run(2, 4))).toBe(5);
+    expect(await firstWatchPolls(1, run(2, 4))).toBe(5);
   });
 
   it('at 400 ms per capture a blind run of 2 keeps all the watch\'s polls and a run of 3 ends it at the third', async () => {
-    expect(await firstWatchPolls(run(2, 2), 400)).toBe(SUBMIT_TRIES);
-    expect(await firstWatchPolls(run(2, 3), 400)).toBe(4);
+    expect(await firstWatchPolls(2, run(2, 2), 400)).toBe(SUBMIT_TRIES);
+    expect(await firstWatchPolls(1, run(2, 3), 400)).toBe(4);
   });
 
   // An absent box ends the run on purpose: tmux answered at once, so it is not hung, and a capture that returns is the
-  // reason the deadline exists in the first place.
+  // reason the deadline exists in the first place. All the polls are taken, and the last of them fails, so one Enter.
   it('a capture with no box between two failed runs restarts the deadline', async () => {
-    expect(await firstWatchPolls(new Set([2, 3, 4, 6, 7, 8]), 200, new Set([5]))).toBe(SUBMIT_TRIES);
+    expect(await firstWatchPolls(1, new Set([2, 3, 4, 6, 7, 8]), 200, new Set([5]))).toBe(SUBMIT_TRIES);
   });
 });

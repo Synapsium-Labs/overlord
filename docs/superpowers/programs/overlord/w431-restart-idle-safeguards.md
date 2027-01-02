@@ -43,7 +43,8 @@ The second implementation part of the slice (#5670), with #6002 and #6005. It fo
 - **The raw rows are asked**, not only the generation's row, which follows them a pass later. A card read stored for this start, or any
   later start of the session, drops the first prompt and the `carded` reminder. Both are matched by start id.
 - **Any stored card read drops those two lines**, also one that a later check would not count as current. A later start drops them too, a
-  compaction included.
+  compaction included. For the first prompt that departs from RNCK-6, which has it "sent once, after any reply has ended": a compaction
+  during the first reply drops a prompt that is still owed, for both roles. The first-prompt PR settles it, before renewal goes live.
 - **The other lines** (the second round's reminder, the carry-on line, the continue nudge) outlive a compaction, a resume of the same
   conversation, and a start the lane has already judged. Another conversation's start stops them.
 - **The switch is read again at each check.** Off, shadow or unreadable stops every renewal line, also one that follows a restart call
@@ -155,8 +156,11 @@ The second implementation part of the slice (#5670), with #6002 and #6005. It fo
   clear and the check before an Enter read the rows through the same function (`send.ts#drawnBox`).
 - **`replace` and the clear of our own stranded text changed with it.** Both use that clear. It stops at the first look where the box is
   not the earlier rows less their end. Before, up to 24 presses went out whatever the box showed. It only presses fewer keys.
-- **A clear of our own text may take 6 s**, which fits a box of twenty rows at two presses a row with looks of up to about 100 ms. Other
-  clears keep 3 s.
+- **A clear of our own text may take 6 s**, which fits nineteen rows at two presses a row with looks of up to about 115 ms. Other clears
+  keep 3 s.
+- **Our own text in a box at its row limit gets no clear.** In the fleet's 50-row pane the limit is twenty rows, so a clear works up to nineteen. At the
+  limit a row can be out of view, so the box cannot be proven ours: no key, our text stays in the box, the draft stays in the stash, and
+  one warn line says where it is. On main a box of exactly twenty rows was cleared and the draft came back; one of more rows was not.
 - The mail and idle lanes keep their own rules (attempts, back-off, parking, once per compaction). Only what the sender does changed.
 
 ## What cannot be seen
@@ -197,8 +201,10 @@ The second implementation part of the slice (#5670), with #6002 and #6005. It fo
 - **A target that changes at the Enter** leaves the stale line in a box that had no saved draft. A person's own Enter would submit it.
 - **A first prompt left in the box, and an older server.** A server from before this wave reads the stored wait and types the prompt again.
 - **The designation's own start** asks for the session, the designation and the term, not for the registry's conversation.
-- **Clearing twenty rows with looks slower than about 100 ms** stops before the last row. The rest stays in the box and the saved draft in
-  the stash.
+- **Our own text of twenty rows or more, typed over a saved draft in a 50-row pane**, is not cleared when its Enters are swallowed. It
+  stays in the box and the draft in the stash.
+- **Clearing nineteen rows with looks slower than about 115 ms** stops before the last row. The rest stays in the box and the saved draft
+  in the stash.
 - A line of more than 800 characters, with no paste chip, in a box at its row limit is refused.
 - An attachment message that the box never shows, shows in part, shows as a chip or shows at the row limit is no longer cleared. It stays
   in the box for the person to see.
